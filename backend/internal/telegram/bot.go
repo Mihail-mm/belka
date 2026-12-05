@@ -14,22 +14,30 @@ import (
 
 // Bot connects Handlers to the Telegram Bot API via long polling.
 type Bot struct {
-	api      *bot.Bot
-	handlers *Handlers
-	logger   *slog.Logger
+	api       *bot.Bot
+	usernames []string // the bot's own usernames, for matching "/command@<username>"
+	handlers  *Handlers
+	logger    *slog.Logger
 }
 
-// NewBot validates the token (getMe) and prepares the bot. Call Run to start polling.
-func NewBot(token string, handlers *Handlers, logger *slog.Logger) (*Bot, error) {
+// NewBot validates the token with getMe, learns the bot's usernames and prepares the bot.
+// Call Run to start polling.
+func NewBot(ctx context.Context, token string, handlers *Handlers, logger *slog.Logger) (*Bot, error) {
 	b := &Bot{handlers: handlers, logger: logger}
 	api, err := bot.New(token,
+		bot.WithSkipGetMe(), // called below, once, to keep the result
 		bot.WithDefaultHandler(b.dispatch),
 		bot.WithErrorsHandler(func(err error) { logger.Error("telegram polling", "err", err) }),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create telegram bot: %w", err)
 	}
+	me, err := api.GetMe(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("telegram getMe: %w", err)
+	}
 	b.api = api
+	b.usernames = append([]string{me.Username}, me.ActiveUsernames...)
 	return b, nil
 }
 
@@ -58,7 +66,7 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 		err   error
 	)
 	switch {
-	case isStartCommand(msg.Text):
+	case isStartCommand(msg.Text, b.usernames):
 		reply, err = b.handlers.Start(ctx, userID)
 	case msg.Text != "":
 		reply, err = b.handlers.Text(ctx, userID, msg.Text)
@@ -68,11 +76,23 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 	b.respond(ctx, userID, reply, err)
 }
 
-// isStartCommand matches "/start", "/start@<bot_username>" and either form followed by a payload.
-func isStartCommand(text string) bool {
+// isStartCommand matches "/start" and "/start@<one of usernames>", optionally followed by a payload.
+// A mention of another bot does not match. Usernames are compared case-insensitively, as in Telegram.
+func isStartCommand(text string, usernames []string) bool {
 	command, _, _ := strings.Cut(text, " ")
-	command, _, _ = strings.Cut(command, "@")
-	return command == "/start"
+	command, mention, mentioned := strings.Cut(command, "@")
+	if command != "/start" {
+		return false
+	}
+	if !mentioned {
+		return true
+	}
+	for _, u := range usernames {
+		if strings.EqualFold(mention, u) {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *Bot) onCallback(ctx context.Context, q *models.CallbackQuery) {

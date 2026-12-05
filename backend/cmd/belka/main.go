@@ -49,7 +49,7 @@ func run(logger *slog.Logger) error {
 	logger.Info("migrations applied")
 
 	handlers := telegram.NewHandlers(identity.NewService(pool), gtd.NewService(pool))
-	tgBot, err := telegram.NewBot(cfg.TelegramToken, handlers, logger)
+	tgBot, err := telegram.NewBot(ctx, cfg.TelegramToken, handlers, logger)
 	if err != nil {
 		return err
 	}
