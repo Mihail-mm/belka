@@ -1,0 +1,165 @@
+# API design (DRAFT v0.1)
+
+> Two inbound interfaces call the **same application services**: the Telegram bot (MVP) and the HTTP API (with the React web app, post-MVP).
+> Designing the HTTP API now fixes the use-case boundary, so the bot does not grow logic of its own.
+> In the MVP only `/healthz` and `/readyz` are served over HTTP.
+
+## 1. Use cases → interfaces
+
+| Use case (application service) | Telegram bot | HTTP API |
+|--------------------------------|--------------|----------|
+| Register / sign in | `/start` | `POST /auth/telegram` |
+| Change language, timezone | `/settings` | `PATCH /me` |
+| Change ritual times | `/settings` | `PATCH /me/settings` |
+| Capture text | any text message | `POST /items` |
+| Capture voice | any voice message | `POST /items/voice` |
+| Next inbox item to clarify | `/inbox` | `GET /items?list=inbox&limit=1` |
+| Clarify / move item | inline buttons | `POST /items/{id}/clarify` |
+| Complete / reopen | inline buttons | `POST /items/{id}/complete`, `/reopen` |
+| Browse lists | `/next`, `/waiting`, `/calendar`, `/someday`, `/notes` | `GET /items?list=…` |
+| Projects | `/projects` | `/projects…` |
+| Contexts | `/contexts` | `/contexts…` |
+| Weekly review | `/review` + scheduled nudge | `GET /reviews/weekly`, `POST /reviews/weekly/complete` |
+
+## 2. HTTP API conventions
+
+| Topic | Convention |
+|-------|------------|
+| Base path | `/api/v1` |
+| Format | JSON, `snake_case` fields, timestamps RFC 3339 in UTC |
+| Auth | Telegram Login Widget → server verifies the hash with the bot token → `HttpOnly; Secure; SameSite=Lax` session cookie (server-side session in Postgres, table added with the web app) |
+| Tenancy | User is taken from the session only; IDs from other users return `404`, never `403` (no existence leaks) |
+| Errors | RFC 9457 `application/problem+json` with a stable `code` (e.g. `context_required`, `context_in_use`) and a localized `title` |
+| Pagination | Cursor (keyset on `created_at, id`): `?limit=50&cursor=…` → `{ "data": [...], "next_cursor": "…" }` |
+| Validation | Invalid input → `422` with `errors[]` per field; state conflicts → `409` |
+| Spec | OpenAPI 3.1 file `backend/api/openapi.yaml`, server stubs generated with `oapi-codegen` **[RESEARCH]** |
+
+## 3. Endpoints
+
+### Ops (MVP)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/healthz` | Liveness: process is up. Does **not** touch the DB (would wake a scaled-to-zero DB) |
+| GET | `/readyz` | Readiness: bot loop and scheduler started |
+
+### Auth & profile
+
+| Method | Path | Body / query | Response |
+|--------|------|--------------|----------|
+| POST | `/auth/telegram` | Telegram Login Widget payload | `204` + cookie; creates the user on first login |
+| POST | `/auth/logout` | — | `204` |
+| GET | `/me` | — | `User` |
+| PATCH | `/me` | `{ locale?, timezone? }` | `User` |
+| DELETE | `/me` | — | `204`; deletes the account and all data |
+| GET | `/me/settings` | — | `Settings` |
+| PATCH | `/me/settings` | `{ daily_review_time?, weekly_review_dow?, weekly_review_time? }` | `Settings`; ritual reminders are rescheduled immediately |
+
+### Items
+
+| Method | Path | Body / query | Response |
+|--------|------|--------------|----------|
+| POST | `/items` | `{ content }` | `201 Item` in `inbox` |
+| POST | `/items/voice` | `multipart/form-data: audio` | `202 Item` with `transcription: "pending"` |
+| GET | `/items` | `list` (required), `context_id?`, `project_id?`, `completed?` (default `false`), `limit?`, `cursor?` | `Page<Item>`; `inbox` sorted oldest first, `calendar` by `due_at` |
+| GET | `/items/{id}` | — | `Item` |
+| PATCH | `/items/{id}` | `{ content?, context_id?, due_at?, due_all_day?, waiting_for?, waiting_expected_at? }` — fields of the current list only | `Item` |
+| POST | `/items/{id}/clarify` | `Decision` (below) | `Item` (+ `Project` for `project`) |
+| POST | `/items/{id}/complete` | — | `Item` |
+| POST | `/items/{id}/reopen` | — | `Item` |
+| DELETE | `/items/{id}` | — | `204` |
+
+`Decision` — a discriminated union on `type`, the same type the bot builds from button presses:
+
+```jsonc
+{ "type": "trash" }
+{ "type": "note" }
+{ "type": "someday" }
+{ "type": "done_now" }                                   // 2-minute rule
+{ "type": "next",     "context_id": "…" }
+{ "type": "waiting",  "waiting_for": "Nino", "waiting_expected_at": "2026-12-20T00:00:00Z" }
+{ "type": "calendar", "due_at": "2026-12-15T10:00:00Z", "due_all_day": false }
+{ "type": "project",  "title": "…", "outcome": "…", "plan": "…",
+                      "first_step": { "content": "…", "context_id": "…" } }
+```
+
+`project` creates the project, turns the item into its first step (`list = next`, `project_id` set) — all in one transaction.
+
+### Projects
+
+| Method | Path | Body / query | Response |
+|--------|------|--------------|----------|
+| GET | `/projects` | `status?` (default `active`) | `Project[]` with `next_action_count` |
+| POST | `/projects` | `{ title, outcome, plan? }` | `201 Project` |
+| GET | `/projects/{id}` | — | `Project` + open `items` |
+| PATCH | `/projects/{id}` | `{ title?, outcome?, plan?, status? }` (`active` ↔ `someday`) | `Project` |
+| POST | `/projects/{id}/complete` | `{ status: "done" \| "dropped" }` | `Project`; `409 project_has_open_items` if open steps remain |
+| DELETE | `/projects/{id}` | — | `204`; deletes the project together with all its steps |
+
+### Contexts
+
+| Method | Path | Body | Response |
+|--------|------|------|----------|
+| GET | `/contexts` | — | `Context[]` ordered by `position` |
+| POST | `/contexts` | `{ name }` | `201 Context`; `409 context_name_taken` |
+| PATCH | `/contexts/{id}` | `{ name?, position? }` | `Context` |
+| DELETE | `/contexts/{id}` | — | `204`; `409 context_in_use` if open next actions reference it |
+
+### Reviews
+
+| Method | Path | Response |
+|--------|------|----------|
+| GET | `/reviews/weekly` | `{ inbox_count, projects_without_next_action: Project[], waiting_overdue: Item[], someday: Item[], last_completed_at }` |
+| POST | `/reviews/weekly/complete` | `204`; inserts a `reviews` row |
+
+## 4. Resource shapes
+
+```jsonc
+// Item
+{
+  "id": "0193a…", "list": "next", "content": "Call the bank",
+  "source": "voice", "transcription": "done",
+  "project_id": null, "context_id": "0193b…",
+  "due_at": null, "due_all_day": false,
+  "waiting_for": null, "waiting_since": null, "waiting_expected_at": null,
+  "completed_at": null, "created_at": "…", "updated_at": "…"
+}
+// User
+{ "id": "…", "locale": "ru", "timezone": "Asia/Tbilisi" }
+// Settings
+{ "daily_review_time": "21:00", "weekly_review_dow": 0, "weekly_review_time": "18:00" }
+// Project
+{ "id": "…", "title": "…", "outcome": "…", "plan": "…", "status": "active", "completed_at": null }
+```
+
+## 5. Telegram bot interface (MVP)
+
+### Commands
+
+| Command | Action |
+|---------|--------|
+| `/start` | Register (choose language) or greet |
+| `/inbox` | Start clarifying, oldest item first, one at a time |
+| `/next` | Next actions grouped by context; buttons: ✓ done |
+| `/projects` | Active projects; ⚠ marks projects without a next action |
+| `/waiting`, `/calendar`, `/someday`, `/notes` | Browse the list |
+| `/review` | Guided weekly review |
+| `/contexts` | Add / rename / delete contexts |
+| `/settings` | Language, timezone, ritual times |
+| `/help` | Short help |
+
+Any other text or voice message = **capture to Inbox**. This is the default, so capture takes zero extra steps.
+
+### `callback_data` format (Telegram limit: 64 bytes)
+
+`<verb>:<arg>[:<arg>]` — short verbs, a UUID is 36 chars, so at most one UUID per button.
+
+| Example | Meaning |
+|---------|---------|
+| `cl:act:y` | clarify: answer "actionable? → yes" (item id is in `tg_dialog_states`) |
+| `cl:ctx:<context_id>` | clarify: choose context for a next action |
+| `dn:<item_id>` | complete item |
+| `ro:<item_id>` | reopen item |
+| `pg:<list>:<page>` | page of a list (bot lists use page numbers; a keyset cursor does not fit in 64 bytes) |
+
+Multi-step answers that need free text (project outcome, "waiting for whom", dates) are stored in `tg_dialog_states.state`, so a restart mid-dialog does not lose progress.

@@ -78,8 +78,17 @@ Add-on (later): time log ("хронометраж") for recording what was done.
 - Adapters: Telegram Bot API (long polling in MVP — no domain or TLS needed), STT provider, Postgres.
 - Background jobs/reminders: no extra infra (Redis etc.). The scheduler keeps due reminders in memory and touches the DB
   only on changes, so the serverless DB can scale to zero (constant polling would burn the free tier — see research doc).
-- Runtime settings: read from the DB with a short cache plus invalidation (e.g. Postgres `LISTEN/NOTIFY`).
+- Runtime settings: written through the `settings` service, which updates its in-process cache on write. No `LISTEN/NOTIFY`:
+  a permanent listening connection would keep the serverless DB awake, and with one replica there is no one else to notify.
+- Single replica is a hard constraint (`replicas: 1`, `strategy: Recreate`): Telegram allows one `getUpdates` consumer,
+  and the scheduler timer must exist once.
 - Interfaces kept provider-agnostic (`Transcriber`, `LLM`, `Notifier`) so providers can be swapped by config.
+
+Detailed design (draft):
+
+- [docs/design/data-model.md](design/data-model.md) — DB principles, ER diagram, DDL of the first migration, behavioural rules.
+- [docs/design/uml.md](design/uml.md) — components, domain classes, clarify flow, item lifecycle, sequences, deployment.
+- [docs/design/api.md](design/api.md) — use cases, HTTP API endpoints, Telegram commands and `callback_data`.
 
 Monorepo layout (approved):
 
@@ -88,7 +97,7 @@ Monorepo layout (approved):
 /web          React (later)
 /mobile       (later)
 /deploy       k8s manifests / Helm or Kustomize, local dev (docker compose)
-/docs         PLAN.md, adr/, research/
+/docs         PLAN.md, design/, adr/, research/
 ```
 
 ## 5. Infrastructure (proposal)
