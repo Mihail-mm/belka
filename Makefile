@@ -6,10 +6,10 @@ export
 
 .PHONY: db-up db-down run build test test-integration lint
 
-db-up: ## Start local Postgres and wait until it is healthy
+db-up: ## Start local Postgres (dev + test) and wait until healthy
 	$(COMPOSE) up -d --wait
 
-db-down: ## Stop local Postgres (data volume is kept)
+db-down: ## Stop local Postgres (dev volume is kept, test database is discarded)
 	$(COMPOSE) down
 
 run: ## Run the backend against the local database

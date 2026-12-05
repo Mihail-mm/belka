@@ -1,5 +1,7 @@
-# Local development database: PostgreSQL with pgvector.
-# Databases: belka (dev), belka_test (integration tests).
+# Local PostgreSQL with pgvector.
+#   postgres      — development database "belka", persistent volume, port 5432
+#   postgres-test — integration-test database "belka_test", in memory (tmpfs), port 5433;
+#                   recreated empty on every container start, like in CI
 services:
   postgres:
     image: pgvector/pgvector:pg17
@@ -11,9 +13,24 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "belka"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  postgres-test:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: belka
+      POSTGRES_PASSWORD: belka
+      POSTGRES_DB: belka_test
+    ports:
+      - "5433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "belka", "-d", "belka_test"]
       interval: 2s
       timeout: 3s
       retries: 15

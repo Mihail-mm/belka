@@ -73,18 +73,21 @@ func run(logger *slog.Logger) error {
 	opsHandler.SetReady()
 	logger.Info("started", "http_addr", cfg.HTTPAddr)
 
+	var runErr error
 	select {
 	case err := <-serveErr:
-		return fmt.Errorf("http server: %w", err)
+		runErr = fmt.Errorf("http server: %w", err)
 	case <-ctx.Done():
 	}
 
+	// Stop the bot and wait for it before the deferred pool.Close runs.
 	logger.Info("shutting down")
-	<-botDone // polling stops when ctx is cancelled
+	stop()
+	<-botDone
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("http shutdown: %w", err)
+		runErr = errors.Join(runErr, fmt.Errorf("http shutdown: %w", err))
 	}
-	return nil
+	return runErr
 }

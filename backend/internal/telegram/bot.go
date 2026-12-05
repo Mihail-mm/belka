@@ -58,7 +58,7 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 		err   error
 	)
 	switch {
-	case msg.Text == "/start" || strings.HasPrefix(msg.Text, "/start "):
+	case isStartCommand(msg.Text):
 		reply, err = b.handlers.Start(ctx, userID)
 	case msg.Text != "":
 		reply, err = b.handlers.Text(ctx, userID, msg.Text)
@@ -66,6 +66,13 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 		reply, err = b.handlers.Unsupported(ctx, userID)
 	}
 	b.respond(ctx, userID, reply, err)
+}
+
+// isStartCommand matches "/start", "/start@<bot_username>" and either form followed by a payload.
+func isStartCommand(text string) bool {
+	command, _, _ := strings.Cut(text, " ")
+	command, _, _ = strings.Cut(command, "@")
+	return command == "/start"
 }
 
 func (b *Bot) onCallback(ctx context.Context, q *models.CallbackQuery) {
