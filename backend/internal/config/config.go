@@ -10,6 +10,8 @@ import (
 type Config struct {
 	// DatabaseURL is a PostgreSQL connection string. Required.
 	DatabaseURL string
+	// TelegramToken is the bot token from @BotFather. Required.
+	TelegramToken string
 	// HTTPAddr is the listen address for the ops HTTP server (/healthz, /readyz).
 	HTTPAddr string
 }
@@ -17,11 +19,15 @@ type Config struct {
 // Load reads the configuration from the environment and fails fast on missing required values.
 func Load() (Config, error) {
 	cfg := Config{
-		DatabaseURL: os.Getenv("BELKA_DATABASE_URL"),
-		HTTPAddr:    os.Getenv("BELKA_HTTP_ADDR"),
+		DatabaseURL:   os.Getenv("BELKA_DATABASE_URL"),
+		TelegramToken: os.Getenv("BELKA_TELEGRAM_TOKEN"),
+		HTTPAddr:      os.Getenv("BELKA_HTTP_ADDR"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("BELKA_DATABASE_URL is required")
+	}
+	if cfg.TelegramToken == "" {
+		return Config{}, errors.New("BELKA_TELEGRAM_TOKEN is required")
 	}
 	if cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = ":8080"

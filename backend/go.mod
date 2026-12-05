@@ -3,6 +3,8 @@ module github.com/Mihail-mm/belka/backend
 go 1.27.2
 
 require (
+	github.com/go-telegram/bot v1.31.1
+	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pressly/goose/v3 v3.30.2
 )

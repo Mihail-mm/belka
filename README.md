@@ -7,9 +7,9 @@ Belka is an app for people with ADHD who are constantly distracted and forget ab
 Requirements: Go (version in `backend/go.mod`), Docker, `make`, [golangci-lint](https://golangci-lint.run) v2.
 
 ```bash
-cp .env.example .env
+cp .env.example .env    # then set BELKA_TELEGRAM_TOKEN (bot token from @BotFather)
 make db-up              # Postgres + pgvector in Docker (databases: belka, belka_test)
-make run                # applies migrations, serves /healthz and /readyz on :8080
+make run                # applies migrations, starts the bot, serves /healthz and /readyz on :8080
 make test               # unit tests
 make test-integration   # unit + integration tests against belka_test
 make lint

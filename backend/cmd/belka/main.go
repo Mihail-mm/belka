@@ -13,8 +13,11 @@ import (
 	"time"
 
 	"github.com/Mihail-mm/belka/backend/internal/config"
+	"github.com/Mihail-mm/belka/backend/internal/gtd"
+	"github.com/Mihail-mm/belka/backend/internal/identity"
 	"github.com/Mihail-mm/belka/backend/internal/ops"
 	"github.com/Mihail-mm/belka/backend/internal/postgres"
+	"github.com/Mihail-mm/belka/backend/internal/telegram"
 )
 
 func main() {
@@ -45,6 +48,12 @@ func run(logger *slog.Logger) error {
 	}
 	logger.Info("migrations applied")
 
+	handlers := telegram.NewHandlers(identity.NewService(pool), gtd.NewService(pool))
+	tgBot, err := telegram.NewBot(cfg.TelegramToken, handlers, logger)
+	if err != nil {
+		return err
+	}
+
 	opsHandler := ops.NewHandler()
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -54,6 +63,12 @@ func run(logger *slog.Logger) error {
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.ListenAndServe() }()
+
+	botDone := make(chan struct{})
+	go func() {
+		defer close(botDone)
+		tgBot.Run(ctx)
+	}()
 
 	opsHandler.SetReady()
 	logger.Info("started", "http_addr", cfg.HTTPAddr)
@@ -65,6 +80,7 @@ func run(logger *slog.Logger) error {
 	}
 
 	logger.Info("shutting down")
+	<-botDone // polling stops when ctx is cancelled
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
