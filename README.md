@@ -1,2 +1,20 @@
 # belka
 Belka is an app for people with ADHD who are constantly distracted and forget absolutely everything. This application will be based on the concept of the GTD methodology and 9 lists. All passing events are instantly added to the basket, and then sorted out manually or automatically
+
+
+## Development
+
+Requirements: Go (version in `backend/go.mod`), Docker, `make`, [golangci-lint](https://golangci-lint.run) v2.
+
+```bash
+cp .env.example .env
+make db-up              # Postgres + pgvector in Docker (databases: belka, belka_test)
+make run                # applies migrations, serves /healthz and /readyz on :8080
+make test               # unit tests
+make test-integration   # unit + integration tests against belka_test
+make lint
+```
+
+If `go` is not on `PATH`, pass it explicitly: `make test GO=~/.local/go/bin/go`.
+
+Docs: [plan](docs/PLAN.md), [design](docs/design/).
