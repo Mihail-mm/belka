@@ -19,6 +19,7 @@ import (
 	"github.com/Mihail-mm/belka/backend/internal/ops"
 	"github.com/Mihail-mm/belka/backend/internal/postgres"
 	"github.com/Mihail-mm/belka/backend/internal/scheduler"
+	"github.com/Mihail-mm/belka/backend/internal/settings"
 	"github.com/Mihail-mm/belka/backend/internal/telegram"
 )
 
@@ -51,7 +52,12 @@ func run(logger *slog.Logger) error {
 	logger.Info("migrations applied")
 
 	sched := scheduler.New(scheduler.NewPGStore(pool), logger)
-	handlers := telegram.NewHandlers(identity.NewService(pool), gtd.NewService(pool, sched), telegram.NewPGDialogs(pool))
+	handlers := telegram.NewHandlers(
+		identity.NewService(pool),
+		gtd.NewService(pool, sched),
+		settings.NewService(pool, sched),
+		telegram.NewPGDialogs(pool),
+	)
 	tgBot, err := telegram.NewBot(ctx, cfg.TelegramToken, handlers, logger)
 	if err != nil {
 		return err

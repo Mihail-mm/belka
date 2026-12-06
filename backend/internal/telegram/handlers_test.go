@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
+	"github.com/Mihail-mm/belka/backend/internal/settings"
 )
 
 // ---- fakes ----
@@ -34,6 +36,31 @@ func (f *fakeIdentity) RegisterTelegram(_ context.Context, tg int64, l i18n.Loca
 	u := identity.User{ID: uuid.New(), Locale: l, Timezone: "Asia/Tbilisi"}
 	f.users[tg] = u
 	return u, nil
+}
+
+// fakeSettings changes users stored in fakeIdentity.
+type fakeSettings struct{ ids *fakeIdentity }
+
+func (f *fakeSettings) change(userID uuid.UUID, apply func(*identity.User)) error {
+	for tg, u := range f.ids.users {
+		if u.ID == userID {
+			apply(&u)
+			f.ids.users[tg] = u
+			return nil
+		}
+	}
+	return errors.New("no such user")
+}
+
+func (f *fakeSettings) SetLocale(_ context.Context, userID uuid.UUID, l i18n.Locale) error {
+	return f.change(userID, func(u *identity.User) { u.Locale = l })
+}
+
+func (f *fakeSettings) SetTimezone(_ context.Context, userID uuid.UUID, tz string) error {
+	if _, err := time.LoadLocation(tz); err != nil || tz == "" {
+		return settings.ErrUnknownTimezone
+	}
+	return f.change(userID, func(u *identity.User) { u.Timezone = tz })
 }
 
 type fakeItem struct {
@@ -247,7 +274,7 @@ func newHarness(t *testing.T) *harness {
 	ids := &fakeIdentity{users: map[int64]identity.User{}}
 	g := newFakeGTD()
 	d := &fakeDialogs{m: map[uuid.UUID]Dialog{}}
-	h := NewHandlers(ids, g, d)
+	h := NewHandlers(ids, g, &fakeSettings{ids: ids}, d)
 	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
 	if err != nil {
 		t.Fatal(err)

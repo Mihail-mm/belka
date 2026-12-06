@@ -65,6 +65,7 @@ func menu(l i18n.Locale) []models.BotCommand {
 	}
 	return append(cmds,
 		models.BotCommand{Command: "contexts", Description: i18n.T(l, i18n.ContextsTitle)},
+		models.BotCommand{Command: "settings", Description: i18n.T(l, i18n.SettingsTitle)},
 		models.BotCommand{Command: "cancel", Description: i18n.T(l, i18n.CmdCancel)},
 	)
 }
@@ -104,6 +105,8 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 		resp, err = b.handlers.Cancel(ctx, userID)
 	case cmd == "/contexts":
 		resp, err = b.handlers.Contexts(ctx, userID)
+	case cmd == "/settings":
+		resp, err = b.handlers.Settings(ctx, userID)
 	case browse:
 		resp, err = b.handlers.Browse(ctx, userID, v)
 	case msg.Text != "":

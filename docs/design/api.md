@@ -145,12 +145,12 @@
 | `/projects` | Active projects; ⚠ marks projects without a next action |
 | `/waiting`, `/calendar` | Browse the list (calendar by date, ⚠ overdue); buttons: ✓ done |
 | `/someday`, `/notes` | Browse the list |
-
-The command menu (`setMyCommands`) is published at startup in every locale.
 | `/review` | Guided weekly review |
 | `/contexts` | Add / rename / delete contexts |
-| `/settings` | Language, timezone, ritual times |
+| `/settings` | Language, timezone (ritual times come with the rituals) |
 | `/help` | Short help |
+
+The command menu (`setMyCommands`) is published at startup in every locale.
 
 Any other text or voice message = **capture to Inbox**. This is the default, so capture takes zero extra steps.
 
@@ -166,6 +166,7 @@ Any other text or voice message = **capture to Inbox**. This is the default, so 
 | `pg:<view>:<page>` | page of a list (offset pages of 10; a keyset cursor does not fit in 64 bytes). Views: `n` next, `w` waiting, `c` calendar, `s` someday, `o` notes, `p` projects |
 | `dn:<view>:<page>:<item>` | complete an item of `n`, `w` or `c`, then show the same page again |
 | `ro:<item>` | reopen item (planned) |
+| `set:ls`, `set:lang[:<locale>]`, `set:tz[:<IANA name>]`, `set:tzx` | `/settings`: show, choose / set the language, choose / set a timezone from the list, type another timezone (reply). Changing the timezone keeps the moment of timed calendar items and the date of all-day ones (their 09:00 reminders move along) |
 | `ctx:add`, `ctx:ren:<context>`, `ctx:del:<context>`, `ctx:rm:<context>`, `ctx:ls` | `/contexts`: add, rename, ask to delete, delete (confirmed), back to the list. Names are typed as a reply; at most 20 contexts |
 
 Button answers carry all their state in `callback_data`, so buttons work statelessly and a stale button on an already sorted item is answered with "already sorted". A pressed button's message is edited in place, which removes its buttons.

@@ -38,6 +38,12 @@ type GTD interface {
 	DeleteContext(ctx context.Context, userID, contextID uuid.UUID) error
 }
 
+// Settings changes user preferences.
+type Settings interface {
+	SetLocale(ctx context.Context, userID uuid.UUID, locale i18n.Locale) error
+	SetTimezone(ctx context.Context, userID uuid.UUID, timezone string) error
+}
+
 // Dialogs stores per-user dialog state between messages.
 type Dialogs interface {
 	Load(ctx context.Context, userID uuid.UUID) (Dialog, error)
@@ -76,13 +82,14 @@ func send(replies ...Reply) Response { return Response{Send: replies} }
 type Handlers struct {
 	identity Identity
 	gtd      GTD
+	settings Settings
 	dialogs  Dialogs
 	now      func() time.Time
 }
 
 // NewHandlers returns Handlers using the given services.
-func NewHandlers(id Identity, g GTD, d Dialogs) *Handlers {
-	return &Handlers{identity: id, gtd: g, dialogs: d, now: time.Now}
+func NewHandlers(id Identity, g GTD, s Settings, d Dialogs) *Handlers {
+	return &Handlers{identity: id, gtd: g, settings: s, dialogs: d, now: time.Now}
 }
 
 // user returns the registered user, or ok == false if the Telegram account is not registered.
@@ -212,6 +219,8 @@ func (h *Handlers) Callback(ctx context.Context, telegramID int64, data string) 
 		return h.complete(ctx, u, data)
 	case strings.HasPrefix(data, contextsPrefix):
 		return h.manageContext(ctx, u, data)
+	case strings.HasPrefix(data, settingsPrefix):
+		return h.changeSettings(ctx, u, data)
 	default:
 		return Response{}, fmt.Errorf("unknown callback data %q", data)
 	}
