@@ -239,7 +239,7 @@ func entryLine(u identity.User, v view, e gtd.Entry, now time.Time, loc *time.Lo
 		return fmt.Sprintf(i18n.T(u.Locale, i18n.WaitingLine), content, e.WaitingFor, formatDate(e.WaitingSince, false, now, loc))
 	case viewCalendar:
 		line := formatDate(e.DueAt, !e.DueAllDay, now, loc) + " — " + content
-		if overdue(e, now) {
+		if overdue(e, now, loc) {
 			return "⚠ " + line
 		}
 		return line
@@ -261,10 +261,11 @@ func formatDate(t time.Time, withTime bool, now time.Time, loc *time.Location) s
 	return t.Format(layout)
 }
 
-// overdue reports whether a calendar entry's time has passed; an all-day entry lasts the whole day.
-func overdue(e gtd.Entry, now time.Time) bool {
+// overdue reports whether a calendar entry's time has passed; an all-day entry lasts
+// until the next midnight in loc (a local day may be 23 or 25 hours long).
+func overdue(e gtd.Entry, now time.Time, loc *time.Location) bool {
 	if e.DueAllDay {
-		return !now.Before(e.DueAt.AddDate(0, 0, 1))
+		return !now.Before(e.DueAt.In(loc).AddDate(0, 0, 1))
 	}
 	return e.DueAt.Before(now)
 }

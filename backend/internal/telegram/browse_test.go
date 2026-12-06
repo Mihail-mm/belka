@@ -121,6 +121,24 @@ func TestBrowseCalendarAndWaitingFormat(t *testing.T) {
 	wantText(t, last(x.browse(viewWaiting)), "1. report — Nino, since 01.12")
 }
 
+// An all-day item is overdue from the user's next local midnight, also when that day
+// is 23 hours long (the switch to summer time) and DueAt comes from the database in UTC.
+func TestAllDayItemIsOverdueAtLocalMidnightAfterDSTSwitch(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	la, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Timezone = la.String()
+	x.ids.users[tgUser] = u
+	// 14.03.2027: clocks go forward at 02:00, the day lasts 23 hours.
+	x.gtd.put(gtd.ListCalendar, "tax forms", gtd.Entry{DueAt: time.Date(2027, 3, 14, 0, 0, 0, 0, la).UTC(), DueAllDay: true})
+	x.h.now = func() time.Time { return time.Date(2027, 3, 15, 0, 30, 0, 0, la) }
+
+	wantText(t, last(x.browse(viewCalendar)), "1. ⚠ 14.03 — tax forms")
+}
+
 func TestBrowseProjectsMarksProjectsWithoutNextAction(t *testing.T) {
 	x := newHarness(t)
 	x.registered()
