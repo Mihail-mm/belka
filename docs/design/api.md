@@ -103,7 +103,7 @@
 | GET | `/contexts` | — | `Context[]` ordered by `position` |
 | POST | `/contexts` | `{ name }` | `201 Context`; `409 context_name_taken` |
 | PATCH | `/contexts/{id}` | `{ name?, position? }` | `Context` |
-| DELETE | `/contexts/{id}` | — | `204`; `409 context_in_use` if open next actions reference it |
+| DELETE | `/contexts/{id}` | — | `204`; `409 context_in_use` if open next actions reference it, `409 last_context` for the last one |
 
 ### Reviews
 
@@ -166,6 +166,7 @@ Any other text or voice message = **capture to Inbox**. This is the default, so 
 | `pg:<view>:<page>` | page of a list (offset pages of 10; a keyset cursor does not fit in 64 bytes). Views: `n` next, `w` waiting, `c` calendar, `s` someday, `o` notes, `p` projects |
 | `dn:<view>:<page>:<item>` | complete an item of `n`, `w` or `c`, then show the same page again |
 | `ro:<item>` | reopen item (planned) |
+| `ctx:add`, `ctx:ren:<context>`, `ctx:del:<context>`, `ctx:rm:<context>`, `ctx:ls` | `/contexts`: add, rename, ask to delete, delete (confirmed), back to the list. Names are typed as a reply; at most 20 contexts |
 
 Button answers carry all their state in `callback_data`, so buttons work statelessly and a stale button on an already sorted item is answered with "already sorted". A pressed button's message is edited in place, which removes its buttons.
 

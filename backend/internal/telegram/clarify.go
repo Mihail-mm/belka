@@ -199,6 +199,9 @@ func (h *Handlers) answerInput(ctx context.Context, u identity.User, d Dialog, t
 	if text == "" {
 		return send(promptFor(u, i18n.EmptyAnswer)), nil
 	}
+	if d.Step == stepNewContext || d.Step == stepRenameContext {
+		return h.answerContextName(ctx, u, d, text)
+	}
 	item, open, err := h.openInboxItem(ctx, u, d.ItemID)
 	if err != nil || !open {
 		if clearErr := h.dialogs.Clear(ctx, u.ID); clearErr != nil {

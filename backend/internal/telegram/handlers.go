@@ -32,6 +32,10 @@ type GTD interface {
 	ListPage(ctx context.Context, userID uuid.UUID, list gtd.List, page, size int) ([]gtd.Entry, bool, error)
 	Complete(ctx context.Context, userID, itemID uuid.UUID) error
 	ActiveProjects(ctx context.Context, userID uuid.UUID, page, size int) ([]gtd.ProjectSummary, bool, error)
+	Context(ctx context.Context, userID, contextID uuid.UUID) (gtd.Context, error)
+	AddContext(ctx context.Context, userID uuid.UUID, name string) (gtd.Context, error)
+	RenameContext(ctx context.Context, userID, contextID uuid.UUID, name string) error
+	DeleteContext(ctx context.Context, userID, contextID uuid.UUID) error
 }
 
 // Dialogs stores per-user dialog state between messages.
@@ -206,6 +210,8 @@ func (h *Handlers) Callback(ctx context.Context, telegramID int64, data string) 
 		return h.showPage(ctx, u, data)
 	case strings.HasPrefix(data, donePrefix):
 		return h.complete(ctx, u, data)
+	case strings.HasPrefix(data, contextsPrefix):
+		return h.manageContext(ctx, u, data)
 	default:
 		return Response{}, fmt.Errorf("unknown callback data %q", data)
 	}

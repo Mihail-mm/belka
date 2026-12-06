@@ -48,7 +48,9 @@ type fakeGTD struct {
 	contexts  []gtd.Context
 	projects  []gtd.ProjectSummary
 	decisions map[uuid.UUID]gtd.Decision
-	seq       int
+	// contextsInUse are contexts with open next actions, which cannot be deleted.
+	contextsInUse map[uuid.UUID]bool
+	seq           int
 }
 
 // put adds an item straight into a list; e carries its list fields.
@@ -89,6 +91,70 @@ func (f *fakeGTD) Complete(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
 func (f *fakeGTD) ActiveProjects(_ context.Context, _ uuid.UUID, page, size int) ([]gtd.ProjectSummary, bool, error) {
 	projects, more := pageOf(f.projects, page, size)
 	return projects, more, nil
+}
+
+func (f *fakeGTD) Context(_ context.Context, _ uuid.UUID, id uuid.UUID) (gtd.Context, error) {
+	for _, c := range f.contexts {
+		if c.ID == id {
+			return c, nil
+		}
+	}
+	return gtd.Context{}, gtd.ErrContextNotFound
+}
+
+// checkName mimics the name rules of gtd.Service: trimmed, non-empty, unique case-insensitively.
+func (f *fakeGTD) checkName(id uuid.UUID, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", gtd.ErrContextName
+	}
+	for _, c := range f.contexts {
+		if c.ID != id && strings.EqualFold(c.Name, name) {
+			return "", gtd.ErrContextNameTaken
+		}
+	}
+	return name, nil
+}
+
+func (f *fakeGTD) AddContext(_ context.Context, _ uuid.UUID, name string) (gtd.Context, error) {
+	name, err := f.checkName(uuid.Nil, name)
+	if err != nil {
+		return gtd.Context{}, err
+	}
+	if len(f.contexts) >= gtd.MaxContexts {
+		return gtd.Context{}, gtd.ErrTooManyContexts
+	}
+	c := gtd.Context{ID: uuid.New(), Name: name}
+	f.contexts = append(f.contexts, c)
+	return c, nil
+}
+
+func (f *fakeGTD) RenameContext(_ context.Context, _ uuid.UUID, id uuid.UUID, name string) error {
+	name, err := f.checkName(id, name)
+	if err != nil {
+		return err
+	}
+	for i := range f.contexts {
+		if f.contexts[i].ID == id {
+			f.contexts[i].Name = name
+			return nil
+		}
+	}
+	return gtd.ErrContextNotFound
+}
+
+func (f *fakeGTD) DeleteContext(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
+	i := slices.IndexFunc(f.contexts, func(c gtd.Context) bool { return c.ID == id })
+	switch {
+	case i < 0:
+		return gtd.ErrContextNotFound
+	case f.contextsInUse[id]:
+		return gtd.ErrContextInUse
+	case len(f.contexts) == 1:
+		return gtd.ErrLastContext
+	}
+	f.contexts = slices.Delete(f.contexts, i, i+1)
+	return nil
 }
 
 func pageOf[T any](all []T, page, size int) ([]T, bool) {

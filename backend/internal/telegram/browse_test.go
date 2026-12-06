@@ -156,14 +156,14 @@ func TestBrowseProjectsMarksProjectsWithoutNextAction(t *testing.T) {
 func TestMenuCoversEveryCommand(t *testing.T) {
 	for _, l := range i18n.Locales {
 		cmds := menu(l)
-		if len(cmds) != len(browseCommands)+2 { // + /inbox, /cancel
+		if len(cmds) != len(browseCommands)+3 { // + /inbox, /contexts, /cancel
 			t.Fatalf("%s menu has %d commands", l, len(cmds))
 		}
 		for _, c := range cmds {
 			if c.Description == "" || strings.ToLower(c.Command) != c.Command || len(c.Command) > 32 {
 				t.Fatalf("%s: bad menu command %+v", l, c)
 			}
-			if c.Command != "inbox" && c.Command != "cancel" {
+			if c.Command != "inbox" && c.Command != "contexts" && c.Command != "cancel" {
 				if _, ok := browseView("/" + c.Command); !ok {
 					t.Fatalf("menu command /%s is not handled", c.Command)
 				}

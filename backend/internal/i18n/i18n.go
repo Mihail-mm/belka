@@ -75,6 +75,22 @@ const (
 	Completed    Key = "completed"    // format: item content
 	NoNextAction Key = "no_next_action"
 
+	// Contexts management.
+	ContextsTitle    Key = "contexts_title"
+	ContextsHint     Key = "contexts_hint"
+	AddContextButton Key = "add_context_button"
+	AskContextName   Key = "ask_context_name"
+	AskContextRename Key = "ask_context_rename" // format: current name
+	ContextNameBad   Key = "context_name_bad"
+	ContextNameTaken Key = "context_name_taken"
+	ContextAdded     Key = "context_added"      // format: name
+	ContextRenamed   Key = "context_renamed"    // format: old name, new name
+	AskDeleteContext Key = "ask_delete_context" // format: name
+	ContextDeleted   Key = "context_deleted"    // format: name
+	ContextInUse     Key = "context_in_use"     // format: name
+	ContextLast      Key = "context_last"
+	ContextsTooMany  Key = "contexts_too_many" // format: maximum
+
 	// Command menu; list commands use the Dest* names.
 	CmdInbox  Key = "cmd_inbox"
 	CmdCancel Key = "cmd_cancel"
@@ -145,12 +161,26 @@ var catalog = map[Locale]map[Key]string{
 		AlreadySorted:     "Это уже разобрано.",
 		ClarifyStopped:    "Разбор остановлен. Продолжить — /inbox",
 
-		ListEmpty:    "Здесь пусто.",
-		WaitingLine:  "%s — %s, с %s",
-		Completed:    "✓ Выполнено: «%s»",
-		NoNextAction: "⚠ — нет следующего действия",
-		CmdInbox:     "Разобрать входящие",
-		CmdCancel:    "Остановить разбор",
+		ListEmpty:        "Здесь пусто.",
+		WaitingLine:      "%s — %s, с %s",
+		Completed:        "✓ Выполнено: «%s»",
+		NoNextAction:     "⚠ — нет следующего действия",
+		ContextsTitle:    "Контексты",
+		ContextsHint:     "Нажмите на контекст, чтобы переименовать его, или на 🗑, чтобы удалить.",
+		AddContextButton: "＋ Добавить",
+		AskContextName:   "Как назвать новый контекст? Например: Магазин, Компьютер.",
+		AskContextRename: "Новое название для «%s»?",
+		ContextNameBad:   "Название должно быть от 1 до 64 символов. Напишите другое.",
+		ContextNameTaken: "Такой контекст уже есть. Напишите другое название.",
+		ContextAdded:     "✓ Добавлен контекст «%s»",
+		ContextRenamed:   "✓ «%s» → «%s»",
+		AskDeleteContext: "Удалить контекст «%s»?",
+		ContextDeleted:   "✓ Контекст «%s» удалён",
+		ContextInUse:     "«%s» нужен открытым действиям. Сначала выполните их.",
+		ContextLast:      "Это последний контекст, его нельзя удалить.",
+		ContextsTooMany:  "Контекстов уже %d, больше добавить нельзя.",
+		CmdInbox:         "Разобрать входящие",
+		CmdCancel:        "Остановить разбор",
 
 		DestTrash:    "Корзина",
 		DestNotes:    "Заметки",
@@ -199,12 +229,26 @@ var catalog = map[Locale]map[Key]string{
 		AlreadySorted:     "This has already been sorted.",
 		ClarifyStopped:    "Sorting stopped. Resume with /inbox",
 
-		ListEmpty:    "Nothing here.",
-		WaitingLine:  "%s — %s, since %s",
-		Completed:    "✓ Done: “%s”",
-		NoNextAction: "⚠ — no next action",
-		CmdInbox:     "Sort the inbox",
-		CmdCancel:    "Stop sorting",
+		ListEmpty:        "Nothing here.",
+		WaitingLine:      "%s — %s, since %s",
+		Completed:        "✓ Done: “%s”",
+		NoNextAction:     "⚠ — no next action",
+		ContextsTitle:    "Contexts",
+		ContextsHint:     "Tap a context to rename it, or 🗑 to delete it.",
+		AddContextButton: "＋ Add",
+		AskContextName:   "What should the new context be called? For example: Shop, Computer.",
+		AskContextRename: "New name for “%s”?",
+		ContextNameBad:   "The name must be 1 to 64 characters. Type another one.",
+		ContextNameTaken: "You already have this context. Type another name.",
+		ContextAdded:     "✓ Context “%s” added",
+		ContextRenamed:   "✓ “%s” → “%s”",
+		AskDeleteContext: "Delete the context “%s”?",
+		ContextDeleted:   "✓ Context “%s” deleted",
+		ContextInUse:     "“%s” is used by open next actions. Complete them first.",
+		ContextLast:      "This is your last context, it cannot be deleted.",
+		ContextsTooMany:  "You already have %d contexts, no more can be added.",
+		CmdInbox:         "Sort the inbox",
+		CmdCancel:        "Stop sorting",
 
 		DestTrash:    "Trash",
 		DestNotes:    "Notes",
