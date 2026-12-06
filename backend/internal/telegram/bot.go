@@ -62,37 +62,44 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 	userID := msg.From.ID
 
 	var (
-		reply Reply
-		err   error
+		resp Response
+		err  error
 	)
-	switch {
-	case isStartCommand(msg.Text, b.usernames):
-		reply, err = b.handlers.Start(ctx, userID)
-	case msg.Text != "":
-		reply, err = b.handlers.Text(ctx, userID, msg.Text)
+	switch command(msg.Text, b.usernames) {
+	case "/start":
+		resp, err = b.handlers.Start(ctx, userID)
+	case "/inbox":
+		resp, err = b.handlers.Inbox(ctx, userID)
+	case "/cancel":
+		resp, err = b.handlers.Cancel(ctx, userID)
 	default:
-		reply, err = b.handlers.Unsupported(ctx, userID)
+		if msg.Text != "" {
+			resp, err = b.handlers.Text(ctx, userID, msg.Text)
+		} else {
+			resp, err = b.handlers.Unsupported(ctx, userID)
+		}
 	}
-	b.respond(ctx, userID, reply, err)
+	b.respond(ctx, userID, 0, resp, err)
 }
 
-// isStartCommand matches "/start" and "/start@<one of usernames>", optionally followed by a payload.
-// A mention of another bot does not match. Usernames are compared case-insensitively, as in Telegram.
-func isStartCommand(text string, usernames []string) bool {
-	command, _, _ := strings.Cut(text, " ")
-	command, mention, mentioned := strings.Cut(command, "@")
-	if command != "/start" {
-		return false
+// command returns the command name ("/start") if text is a command addressed to this bot:
+// "/name" or "/name@<one of usernames>", optionally followed by a payload. Otherwise "".
+// Usernames are compared case-insensitively, as in Telegram.
+func command(text string, usernames []string) string {
+	if !strings.HasPrefix(text, "/") {
+		return ""
 	}
+	cmd, _, _ := strings.Cut(text, " ")
+	cmd, mention, mentioned := strings.Cut(cmd, "@")
 	if !mentioned {
-		return true
+		return cmd
 	}
 	for _, u := range usernames {
 		if strings.EqualFold(mention, u) {
-			return true
+			return cmd
 		}
 	}
-	return false
+	return ""
 }
 
 func (b *Bot) onCallback(ctx context.Context, q *models.CallbackQuery) {
@@ -100,28 +107,54 @@ func (b *Bot) onCallback(ctx context.Context, q *models.CallbackQuery) {
 		b.logger.Error("answer callback query", "err", err)
 	}
 	userID := q.From.ID
-
-	if !strings.HasPrefix(q.Data, languageCallbackPrefix) {
-		b.respond(ctx, userID, Reply{}, fmt.Errorf("unknown callback data %q", q.Data))
-		return
+	// The message with the pressed button; nil if Telegram no longer gives access to it.
+	messageID := 0
+	if q.Message.Message != nil {
+		messageID = q.Message.Message.ID
 	}
-	reply, err := b.handlers.ChooseLanguage(ctx, userID, q.Data)
-	b.respond(ctx, userID, reply, err)
+	resp, err := b.handlers.Callback(ctx, userID, q.Data)
+	b.respond(ctx, userID, messageID, resp, err)
 }
 
-// respond sends the reply, or a generic error message if handling failed.
+// respond performs the response, or sends a generic error message if handling failed.
+// messageID is the message whose button was pressed (0 for plain messages); Replace edits it,
+// or is sent as a new message when there is nothing to edit.
 // In private chats the chat ID equals the user ID.
-func (b *Bot) respond(ctx context.Context, chatID int64, reply Reply, handleErr error) {
+func (b *Bot) respond(ctx context.Context, chatID int64, messageID int, resp Response, handleErr error) {
 	if handleErr != nil {
 		b.logger.Error("handle update", "telegram_user_id", chatID, "err", handleErr)
-		reply = Reply{Text: i18n.InternalError}
+		resp = send(Reply{Text: i18n.InternalError})
 	}
-	params := &bot.SendMessageParams{ChatID: chatID, Text: reply.Text}
-	if len(reply.Keyboard) > 0 {
-		params.ReplyMarkup = inlineKeyboard(reply.Keyboard)
+	if resp.Replace != nil {
+		if messageID != 0 {
+			b.edit(ctx, chatID, messageID, *resp.Replace)
+		} else {
+			b.send(ctx, chatID, *resp.Replace)
+		}
+	}
+	for _, r := range resp.Send {
+		b.send(ctx, chatID, r)
+	}
+}
+
+func (b *Bot) send(ctx context.Context, chatID int64, r Reply) {
+	params := &bot.SendMessageParams{ChatID: chatID, Text: r.Text}
+	if len(r.Keyboard) > 0 {
+		params.ReplyMarkup = inlineKeyboard(r.Keyboard)
 	}
 	if _, err := b.api.SendMessage(ctx, params); err != nil {
 		b.logger.Error("send message", "telegram_user_id", chatID, "err", err)
+	}
+}
+
+// edit replaces a message's text and buttons; without Keyboard the buttons are removed.
+func (b *Bot) edit(ctx context.Context, chatID int64, messageID int, r Reply) {
+	params := &bot.EditMessageTextParams{ChatID: chatID, MessageID: messageID, Text: r.Text}
+	if len(r.Keyboard) > 0 {
+		params.ReplyMarkup = inlineKeyboard(r.Keyboard)
+	}
+	if _, err := b.api.EditMessageText(ctx, params); err != nil {
+		b.logger.Error("edit message", "telegram_user_id", chatID, "err", err)
 	}
 }
 

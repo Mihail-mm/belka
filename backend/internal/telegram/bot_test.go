@@ -2,27 +2,29 @@ package telegram
 
 import "testing"
 
-func TestIsStartCommand(t *testing.T) {
+func TestCommand(t *testing.T) {
 	usernames := []string{"belka_bot", "belka_alias_bot"}
 	tests := []struct {
 		text string
-		want bool
+		want string
 	}{
-		{"/start", true},
-		{"/start payload", true},
-		{"/start@belka_bot", true},
-		{"/start@belka_bot payload", true},
-		{"/start@Belka_Bot", true},
-		{"/start@belka_alias_bot", true},
-		{"/start@other_bot", false},
-		{"/start@", false},
-		{"/starting", false},
-		{"/inbox", false},
-		{"start", false},
+		{"/start", "/start"},
+		{"/start payload", "/start"},
+		{"/start@belka_bot", "/start"},
+		{"/start@belka_bot payload", "/start"},
+		{"/start@Belka_Bot", "/start"},
+		{"/start@belka_alias_bot", "/start"},
+		{"/inbox", "/inbox"},
+		{"/cancel@belka_bot", "/cancel"},
+		{"/start@other_bot", ""},
+		{"/start@", ""},
+		{"start", ""},
+		{"buy milk", ""},
+		{"", ""},
 	}
 	for _, tt := range tests {
-		if got := isStartCommand(tt.text, usernames); got != tt.want {
-			t.Errorf("isStartCommand(%q) = %v, want %v", tt.text, got, tt.want)
+		if got := command(tt.text, usernames); got != tt.want {
+			t.Errorf("command(%q) = %q, want %q", tt.text, got, tt.want)
 		}
 	}
 }
