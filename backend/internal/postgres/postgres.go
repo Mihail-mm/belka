@@ -35,7 +35,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) (err error) {
 
 	// A Postgres advisory lock serializes concurrent migrators (parallel test packages,
 	// or two instances starting at once); without it they race on CREATE TABLE.
-	locker, err := lock.NewPostgresSessionLocker()
+	// Retry every second (goose's default is 5 s) for up to 5 minutes.
+	locker, err := lock.NewPostgresSessionLocker(lock.WithLockTimeout(1, 300))
 	if err != nil {
 		return fmt.Errorf("create migration lock: %w", err)
 	}
