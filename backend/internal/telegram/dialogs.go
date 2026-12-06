@@ -22,6 +22,8 @@ const (
 	stepPlan           inputStep = "project_plan"
 	stepFirstStep      inputStep = "project_first_step"
 	stepProjectContext inputStep = "project_context"
+	stepNewContext     inputStep = "context_new"    // name of a context to add
+	stepRenameContext  inputStep = "context_rename" // new name of ContextID
 )
 
 // Dialog is the bot's per-user state between messages: which item is being
@@ -34,6 +36,7 @@ type Dialog struct {
 	ItemID    uuid.UUID `json:"item_id"`
 	Step      inputStep `json:"step"`
 	PromptID  int       `json:"prompt_id,omitempty"` // Telegram message ID of the latest question
+	ContextID uuid.UUID `json:"context_id"`          // the context being renamed
 	Outcome   string    `json:"outcome,omitempty"`
 	Plan      string    `json:"plan,omitempty"`
 	FirstStep string    `json:"first_step,omitempty"`

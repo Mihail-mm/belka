@@ -14,7 +14,7 @@
 | Enumerations | `text` + `CHECK` (simpler to migrate than `ENUM` types) |
 | Lists | One `items` table with a `list` column, not one table per GTD list. Moving between lists is an `UPDATE` |
 | Done | `completed_at IS NOT NULL` — an item keeps its list, so "done" history stays meaningful |
-| Deletion | Hard delete. Deleting a user cascades to all their data. Deleting a project deletes its steps (and their reminders). A context still used by items cannot be deleted (`RESTRICT`) — reassign first. To keep a project's history, set its status to `dropped` instead of deleting it |
+| Deletion | Hard delete. Deleting a user cascades to all their data. Deleting a project deletes its steps (and their reminders). A context used by open next actions cannot be deleted (checked in code; the CHECK on `items` backs it up), nor can the last one; completed actions lose the reference (`ON DELETE SET NULL (context_id)`) and keep their history. To keep a project's history, set its status to `dropped` instead of deleting it |
 | Scheduler | Reminders are rows in the DB (source of truth). The in-memory scheduler only holds a timer for the nearest `fire_at` |
 
 ## 2. Entity–relationship diagram
@@ -202,9 +202,9 @@ CREATE TABLE items (
     updated_at          timestamptz NOT NULL DEFAULT now(),
     UNIQUE (id, user_id),
     FOREIGN KEY (project_id, user_id) REFERENCES projects (id, user_id) ON DELETE CASCADE,
-    FOREIGN KEY (context_id, user_id) REFERENCES contexts (id, user_id),
+    FOREIGN KEY (context_id, user_id) REFERENCES contexts (id, user_id) ON DELETE SET NULL (context_id),
     CHECK (source = 'text' OR voice_file_id IS NOT NULL),
-    CHECK (list <> 'next'     OR context_id  IS NOT NULL),
+    CHECK (list <> 'next'     OR context_id  IS NOT NULL OR completed_at IS NOT NULL),
     CHECK (list <> 'calendar' OR due_at      IS NOT NULL),
     CHECK (list <> 'waiting'  OR (waiting_for IS NOT NULL AND waiting_since IS NOT NULL))
 );
