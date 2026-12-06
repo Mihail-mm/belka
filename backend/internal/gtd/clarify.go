@@ -1,0 +1,144 @@
+package gtd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// ErrNotInInbox is returned when clarifying an item that is no longer an open Inbox item
+// (already clarified, completed or deleted).
+var ErrNotInInbox = errors.New("item is not in the inbox")
+
+// Decision is the outcome of clarifying one Inbox item.
+type Decision interface{ isDecision() }
+
+// Decisions — one per leaf of the clarify flow (docs/design/uml.md §3).
+type (
+	// Trash means not actionable and not useful.
+	Trash struct{}
+	// Note means not actionable but useful later.
+	Note struct{}
+	// Someday means actionable, but not now and without a fixed date.
+	Someday struct{}
+	// DoneNow is the 2-minute rule: done right away.
+	DoneNow struct{}
+	// Next is a single next action in a context.
+	Next struct{ ContextID uuid.UUID }
+	// Waiting means delegated to someone.
+	Waiting struct{ For string }
+	// Calendar is bound to a fixed date (AllDay) or date and time.
+	Calendar struct {
+		DueAt  time.Time
+		AllDay bool
+	}
+	// Project is multi-step. The item's content becomes the project title and
+	// the item itself becomes the project's first step.
+	Project struct {
+		Outcome        string
+		Plan           string
+		FirstStep      string
+		FirstContextID uuid.UUID
+	}
+)
+
+func (Trash) isDecision()    {}
+func (Note) isDecision()     {}
+func (Someday) isDecision()  {}
+func (DoneNow) isDecision()  {}
+func (Next) isDecision()     {}
+func (Waiting) isDecision()  {}
+func (Calendar) isDecision() {}
+func (Project) isDecision()  {}
+
+// Clarify applies a decision to an open Inbox item in one transaction.
+// Returns ErrNotInInbox if the item has already been clarified.
+func (s *Service) Clarify(ctx context.Context, userID, itemID uuid.UUID, d Decision) error {
+	if err := validate(d); err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var content string
+		err := tx.QueryRow(ctx, `
+			SELECT content FROM items
+			WHERE id = $1 AND user_id = $2 AND list = 'inbox' AND completed_at IS NULL
+			FOR UPDATE`, itemID, userID,
+		).Scan(&content)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotInInbox
+		}
+		if err != nil {
+			return fmt.Errorf("lock item: %w", err)
+		}
+		return apply(ctx, tx, userID, itemID, content, d)
+	})
+}
+
+func validate(d Decision) error {
+	switch d := d.(type) {
+	case Waiting:
+		if strings.TrimSpace(d.For) == "" {
+			return errors.New("waiting: who is required")
+		}
+	case Calendar:
+		if d.DueAt.IsZero() {
+			return errors.New("calendar: due date is required")
+		}
+	case Project:
+		if strings.TrimSpace(d.Outcome) == "" || strings.TrimSpace(d.FirstStep) == "" {
+			return errors.New("project: outcome and first step are required")
+		}
+	}
+	return nil
+}
+
+func apply(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, content string, d Decision) error {
+	const where = ` WHERE id = $1 AND user_id = $2`
+	var (
+		sql  string
+		args = []any{itemID, userID}
+	)
+	switch d := d.(type) {
+	case Trash:
+		sql = `UPDATE items SET list = 'trash', updated_at = now()` + where
+	case Note:
+		sql = `UPDATE items SET list = 'notes', updated_at = now()` + where
+	case Someday:
+		sql = `UPDATE items SET list = 'someday', updated_at = now()` + where
+	case DoneNow:
+		sql = `UPDATE items SET completed_at = now(), updated_at = now()` + where
+	case Next:
+		sql = `UPDATE items SET list = 'next', context_id = $3, updated_at = now()` + where
+		args = append(args, d.ContextID)
+	case Waiting:
+		sql = `UPDATE items SET list = 'waiting', waiting_for = $3, waiting_since = now(), updated_at = now()` + where
+		args = append(args, strings.TrimSpace(d.For))
+	case Calendar:
+		sql = `UPDATE items SET list = 'calendar', due_at = $3, due_all_day = $4, updated_at = now()` + where
+		args = append(args, d.DueAt, d.AllDay)
+	case Project:
+		projectID, err := uuid.NewV7()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO projects (id, user_id, title, outcome, plan) VALUES ($1, $2, $3, $4, $5)`,
+			projectID, userID, content, strings.TrimSpace(d.Outcome), strings.TrimSpace(d.Plan),
+		); err != nil {
+			return fmt.Errorf("insert project: %w", err)
+		}
+		sql = `UPDATE items SET list = 'next', content = $3, project_id = $4, context_id = $5, updated_at = now()` + where
+		args = append(args, strings.TrimSpace(d.FirstStep), projectID, d.FirstContextID)
+	default:
+		return fmt.Errorf("unknown decision %T", d)
+	}
+	if _, err := tx.Exec(ctx, sql, args...); err != nil {
+		return fmt.Errorf("apply %T: %w", d, err)
+	}
+	return nil
+}

@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // user timezones must resolve on any host (Windows, minimal images)
 
 	"github.com/Mihail-mm/belka/backend/internal/config"
 	"github.com/Mihail-mm/belka/backend/internal/gtd"
@@ -48,7 +49,7 @@ func run(logger *slog.Logger) error {
 	}
 	logger.Info("migrations applied")
 
-	handlers := telegram.NewHandlers(identity.NewService(pool), gtd.NewService(pool))
+	handlers := telegram.NewHandlers(identity.NewService(pool), gtd.NewService(pool), telegram.NewPGDialogs(pool))
 	tgBot, err := telegram.NewBot(ctx, cfg.TelegramToken, handlers, logger)
 	if err != nil {
 		return err
