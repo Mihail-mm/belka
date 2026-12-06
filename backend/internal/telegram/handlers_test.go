@@ -14,12 +14,21 @@ import (
 	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
+	"github.com/Mihail-mm/belka/backend/internal/rituals"
 	"github.com/Mihail-mm/belka/backend/internal/settings"
 )
 
 // ---- fakes ----
 
-type fakeIdentity struct{ users map[int64]identity.User }
+type fakeIdentity struct {
+	users     map[int64]identity.User
+	unblocked []uuid.UUID
+}
+
+func (f *fakeIdentity) Unblock(_ context.Context, userID uuid.UUID) error {
+	f.unblocked = append(f.unblocked, userID)
+	return nil
+}
 
 func (f *fakeIdentity) FindByTelegramID(_ context.Context, tg int64) (identity.User, error) {
 	u, ok := f.users[tg]
@@ -38,8 +47,33 @@ func (f *fakeIdentity) RegisterTelegram(_ context.Context, tg int64, l i18n.Loca
 	return u, nil
 }
 
-// fakeSettings changes users stored in fakeIdentity.
-type fakeSettings struct{ ids *fakeIdentity }
+// fakeSettings changes users stored in fakeIdentity and keeps their ritual schedules.
+type fakeSettings struct {
+	ids      *fakeIdentity
+	schedule map[uuid.UUID]rituals.Schedule // missing: the defaults
+}
+
+var defaultRituals = rituals.Schedule{
+	DailyOn: true, DailyAt: rituals.Clock{Hour: 21},
+	WeeklyOn: true, WeeklyDay: time.Sunday, WeeklyAt: rituals.Clock{Hour: 18},
+}
+
+func (f *fakeSettings) Rituals(_ context.Context, userID uuid.UUID) (rituals.Schedule, error) {
+	if s, ok := f.schedule[userID]; ok {
+		return s, nil
+	}
+	return defaultRituals, nil
+}
+
+func (f *fakeSettings) ChangeRituals(ctx context.Context, userID uuid.UUID, change func(*rituals.Schedule)) (rituals.Schedule, error) {
+	s, err := f.Rituals(ctx, userID)
+	if err != nil {
+		return rituals.Schedule{}, err
+	}
+	change(&s)
+	f.schedule[userID] = s
+	return s, nil
+}
 
 func (f *fakeSettings) change(userID uuid.UUID, apply func(*identity.User)) error {
 	for tg, u := range f.ids.users {
@@ -263,6 +297,7 @@ type harness struct {
 	t       *testing.T
 	h       *Handlers
 	ids     *fakeIdentity
+	set     *fakeSettings
 	gtd     *fakeGTD
 	dialogs *fakeDialogs
 	// Telegram message IDs, as the bot would assign them to sent messages.
@@ -274,13 +309,14 @@ func newHarness(t *testing.T) *harness {
 	ids := &fakeIdentity{users: map[int64]identity.User{}}
 	g := newFakeGTD()
 	d := &fakeDialogs{m: map[uuid.UUID]Dialog{}}
-	h := NewHandlers(ids, g, &fakeSettings{ids: ids}, d)
+	st := &fakeSettings{ids: ids, schedule: map[uuid.UUID]rituals.Schedule{}}
+	h := NewHandlers(ids, g, st, d)
 	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.now = func() time.Time { return time.Date(2026, 12, 6, 15, 0, 0, 0, tbilisi) }
-	return &harness{t: t, h: h, ids: ids, gtd: g, dialogs: d}
+	return &harness{t: t, h: h, ids: ids, set: st, gtd: g, dialogs: d}
 }
 
 // registered registers the Telegram user with the English locale and returns the user.

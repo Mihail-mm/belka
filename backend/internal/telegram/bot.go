@@ -81,6 +81,19 @@ func (b *Bot) dispatch(ctx context.Context, _ *bot.Bot, update *models.Update) {
 		b.onMessage(ctx, update.Message)
 	case update.CallbackQuery != nil:
 		b.onCallback(ctx, update.CallbackQuery)
+	case update.MyChatMember != nil:
+		b.onMembership(ctx, update.MyChatMember)
+	}
+}
+
+// onMembership resumes reminders when the user unblocks the bot. Blocking is noticed
+// by the scheduler when a reminder cannot be delivered.
+func (b *Bot) onMembership(ctx context.Context, m *models.ChatMemberUpdated) {
+	if m.Chat.Type != models.ChatTypePrivate || m.NewChatMember.Type != models.ChatMemberTypeMember {
+		return
+	}
+	if err := b.handlers.Unblocked(ctx, m.From.ID); err != nil {
+		b.logger.Error("unblock user", "telegram_user_id", m.From.ID, "err", err)
 	}
 }
 

@@ -9,8 +9,38 @@ import (
 	"github.com/go-telegram/bot"
 
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
+	"github.com/Mihail-mm/belka/backend/internal/rituals"
 	"github.com/Mihail-mm/belka/backend/internal/scheduler"
 )
+
+// processInboxData is the callback data of the daily nudge's button: it starts
+// clarifying like /inbox.
+const processInboxData = "ib"
+
+// notification renders a reminder of any kind.
+func notification(r scheduler.Reminder, now time.Time) (Reply, error) {
+	switch r.Kind {
+	case scheduler.KindItemDue:
+		return reminderMessage(r, now)
+	case rituals.KindDaily:
+		return dailyNudge(r), nil
+	case rituals.KindWeekly:
+		return Reply{Text: i18n.T(r.Locale, i18n.WeeklyNudge)}, nil
+	default:
+		return Reply{}, fmt.Errorf("unknown reminder kind %q", r.Kind)
+	}
+}
+
+// dailyNudge asks to process the Inbox, or praises an empty one.
+func dailyNudge(r scheduler.Reminder) Reply {
+	if r.InboxCount == 0 {
+		return Reply{Text: i18n.T(r.Locale, i18n.DailyNudgeEmpty)}
+	}
+	return Reply{
+		Text:     fmt.Sprintf(i18n.T(r.Locale, i18n.DailyNudge), r.InboxCount),
+		Keyboard: [][]Button{{{Text: i18n.T(r.Locale, i18n.ProcessButton), Data: processInboxData}}},
+	}
+}
 
 // reminderMessage renders a due calendar item with a done button. The button is the
 // calendar's "✓": pressing it completes the item and shows the calendar in its place.
@@ -31,7 +61,7 @@ func reminderMessage(r scheduler.Reminder, now time.Time) (Reply, error) {
 
 // Notify sends a reminder; it implements scheduler.Notifier.
 func (b *Bot) Notify(ctx context.Context, r scheduler.Reminder) error {
-	reply, err := reminderMessage(r, time.Now())
+	reply, err := notification(r, time.Now())
 	if err != nil {
 		return err
 	}

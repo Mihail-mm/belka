@@ -1,4 +1,4 @@
-// Package settings changes a user's preferences: language and timezone.
+// Package settings changes a user's preferences: language, timezone and ritual times.
 package settings
 
 import (
@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
+	"github.com/Mihail-mm/belka/backend/internal/rituals"
 )
 
 // ErrUnknownTimezone is returned for a name that is not an IANA timezone (e.g. "Europe/Moscow").
@@ -41,7 +42,7 @@ func (s *Service) SetLocale(ctx context.Context, userID uuid.UUID, locale i18n.L
 
 // SetTimezone changes the user's timezone. Timed calendar items keep their moment;
 // open all-day items keep their date, so they move to that date's midnight in the new
-// timezone, and their pending reminders to 09:00 of it.
+// timezone, and their pending reminders to 09:00 of it. Rituals keep their local time.
 func (s *Service) SetTimezone(ctx context.Context, userID uuid.UUID, timezone string) error {
 	if timezone == "" || timezone == "Local" {
 		return ErrUnknownTimezone
@@ -77,11 +78,44 @@ func (s *Service) SetTimezone(ctx context.Context, userID uuid.UUID, timezone st
 		); err != nil {
 			return fmt.Errorf("move reminders: %w", err)
 		}
-		return nil
+		return rituals.Reschedule(ctx, tx, userID, time.Now())
 	})
 	if err != nil {
 		return err
 	}
 	s.scheduler.Wake() // a reminder may now be due earlier
 	return nil
+}
+
+// Rituals returns the user's ritual schedule.
+func (s *Service) Rituals(ctx context.Context, userID uuid.UUID) (rituals.Schedule, error) {
+	var sched rituals.Schedule
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		sched, err = rituals.Load(ctx, tx, userID)
+		return err
+	})
+	return sched, err
+}
+
+// ChangeRituals applies change to the user's ritual schedule, reschedules the rituals
+// and returns the new schedule.
+func (s *Service) ChangeRituals(ctx context.Context, userID uuid.UUID, change func(*rituals.Schedule)) (rituals.Schedule, error) {
+	var sched rituals.Schedule
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		if sched, err = rituals.Load(ctx, tx, userID); err != nil {
+			return err
+		}
+		change(&sched)
+		if err := rituals.Save(ctx, tx, userID, sched); err != nil {
+			return err
+		}
+		return rituals.Reschedule(ctx, tx, userID, time.Now())
+	})
+	if err != nil {
+		return rituals.Schedule{}, err
+	}
+	s.scheduler.Wake()
+	return sched, nil
 }

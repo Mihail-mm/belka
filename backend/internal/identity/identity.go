@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -13,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
+	"github.com/Mihail-mm/belka/backend/internal/rituals"
 )
 
 const providerTelegram = "telegram"
@@ -30,14 +32,18 @@ type User struct {
 	Timezone string
 }
 
+// Scheduler delivers reminders; it is woken up when a user's rituals are scheduled.
+type Scheduler interface{ Wake() }
+
 // Service registers and finds users.
 type Service struct {
-	pool *pgxpool.Pool
+	pool      *pgxpool.Pool
+	scheduler Scheduler
 }
 
-// NewService returns a Service backed by pool.
-func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool}
+// NewService returns a Service backed by pool that wakes scheduler when rituals are scheduled.
+func NewService(pool *pgxpool.Pool, scheduler Scheduler) *Service {
+	return &Service{pool: pool, scheduler: scheduler}
 }
 
 // FindByTelegramID returns the user linked to a Telegram account, or ErrNotFound.
@@ -64,7 +70,7 @@ func (s *Service) FindByTelegramID(ctx context.Context, telegramID int64) (User,
 }
 
 // RegisterTelegram creates a user linked to a Telegram account, with default
-// settings and default contexts named in the chosen locale.
+// settings, default contexts named in the chosen locale and scheduled rituals.
 // Returns ErrAlreadyRegistered if the Telegram account is already linked.
 func (s *Service) RegisterTelegram(ctx context.Context, telegramID int64, locale i18n.Locale) (User, error) {
 	id, err := uuid.NewV7()
@@ -105,12 +111,39 @@ func (s *Service) RegisterTelegram(ctx context.Context, telegramID int64, locale
 				return fmt.Errorf("insert context: %w", err)
 			}
 		}
-		return nil
+		return rituals.Reschedule(ctx, tx, u.ID, time.Now())
 	})
 	if err != nil {
 		return User{}, err
 	}
+	s.scheduler.Wake()
 	return u, nil
+}
+
+// Unblock records that the user unblocked the bot: reminders are delivered again,
+// and the rituals, which stopped when the bot was blocked, are scheduled anew.
+// It does nothing if the user has not blocked the bot.
+func (s *Service) Unblock(ctx context.Context, userID uuid.UUID) error {
+	unblocked := false
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`UPDATE users SET bot_blocked_at = NULL WHERE id = $1 AND bot_blocked_at IS NOT NULL`, userID)
+		if err != nil {
+			return fmt.Errorf("unblock user: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return nil
+		}
+		unblocked = true
+		return rituals.Reschedule(ctx, tx, userID, time.Now())
+	})
+	if err != nil {
+		return err
+	}
+	if unblocked {
+		s.scheduler.Wake()
+	}
+	return nil
 }
 
 func telegramKey(telegramID int64) string {

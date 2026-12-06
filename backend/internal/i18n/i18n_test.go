@@ -21,6 +21,11 @@ func TestCatalogIsComplete(t *testing.T) {
 		if LanguageNames[l] == "" {
 			t.Errorf("locale %q has no language name", l)
 		}
+		for d := range 7 {
+			if Weekdays[l][d] == "" || WeekdaysShort[l][d] == "" {
+				t.Errorf("locale %q has no name for weekday %d", l, d)
+			}
+		}
 	}
 }
 

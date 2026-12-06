@@ -53,7 +53,7 @@ func run(logger *slog.Logger) error {
 
 	sched := scheduler.New(scheduler.NewPGStore(pool), logger)
 	handlers := telegram.NewHandlers(
-		identity.NewService(pool),
+		identity.NewService(pool, sched),
 		gtd.NewService(pool, sched),
 		settings.NewService(pool, sched),
 		telegram.NewPGDialogs(pool),

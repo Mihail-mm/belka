@@ -7,6 +7,7 @@ import (
 
 	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
+	"github.com/Mihail-mm/belka/backend/internal/rituals"
 	"github.com/Mihail-mm/belka/backend/internal/scheduler"
 )
 
@@ -15,7 +16,8 @@ func TestReminderMessageInTheUsersLanguageAndTimezone(t *testing.T) {
 		Locale: i18n.RU, Timezone: "Asia/Tbilisi", ItemContent: "стоматолог",
 		DueAt: time.Date(2026, 12, 25, 10, 30, 0, 0, time.UTC), // 14:30 in Tbilisi
 	}
-	msg, err := reminderMessage(r, time.Date(2026, 12, 25, 10, 30, 0, 0, time.UTC))
+	r.Kind = scheduler.KindItemDue
+	msg, err := notification(r, time.Date(2026, 12, 25, 10, 30, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,4 +53,57 @@ func TestReminderDoneButtonCompletesTheItem(t *testing.T) {
 		t.Fatal("the reminder's button did not complete the item")
 	}
 	wantText(t, *r.Replace, fmt.Sprintf(i18n.T(i18n.EN, i18n.Completed), "dentist"))
+}
+
+func TestDailyNudgeStartsClarifying(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	x.capture(u, "call mom")
+
+	msg, err := notification(scheduler.Reminder{Kind: rituals.KindDaily, Locale: i18n.EN, InboxCount: 1}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, msg, fmt.Sprintf(i18n.T(i18n.EN, i18n.DailyNudge), 1))
+
+	r := x.press(msg, i18n.T(i18n.EN, i18n.ProcessButton))
+	wantText(t, last(r), "call mom") // the first Inbox item, as after /inbox
+	if r.Replace != nil {
+		t.Fatal("the nudge was replaced; it should stay")
+	}
+}
+
+func TestRitualNudgesWithoutButtons(t *testing.T) {
+	for _, c := range []struct {
+		r    scheduler.Reminder
+		want i18n.Key
+	}{
+		{scheduler.Reminder{Kind: rituals.KindDaily, Locale: i18n.RU}, i18n.DailyNudgeEmpty},
+		{scheduler.Reminder{Kind: rituals.KindWeekly, Locale: i18n.RU}, i18n.WeeklyNudge},
+	} {
+		msg, err := notification(c.r, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg.Text != i18n.T(i18n.RU, c.want) || len(msg.Keyboard) != 0 {
+			t.Errorf("%s: %+v, want %q without buttons", c.r.Kind, msg, i18n.T(i18n.RU, c.want))
+		}
+	}
+	if _, err := notification(scheduler.Reminder{Kind: "waiting_followup"}, time.Now()); err == nil {
+		t.Error("an unknown kind is rendered")
+	}
+}
+
+func TestUnblockedResumesARegisteredUser(t *testing.T) {
+	x := newHarness(t)
+	if err := x.h.Unblocked(t.Context(), tgUser); err != nil || len(x.ids.unblocked) != 0 {
+		t.Fatalf("unregistered: err %v, unblocked %v; want nothing", err, x.ids.unblocked)
+	}
+	u := x.registered()
+	if err := x.h.Unblocked(t.Context(), tgUser); err != nil {
+		t.Fatal(err)
+	}
+	if len(x.ids.unblocked) != 1 || x.ids.unblocked[0] != u.ID {
+		t.Fatalf("unblocked = %v, want [%v]", x.ids.unblocked, u.ID)
+	}
 }

@@ -15,7 +15,7 @@ import (
 func TestCaptureTextGoesToInbox(t *testing.T) {
 	pool := postgrestest.Open(t)
 	ctx := t.Context()
-	u, err := identity.NewService(pool).RegisterTelegram(ctx, rand.Int64(), i18n.EN)
+	u, err := identity.NewService(pool, &wakes{}).RegisterTelegram(ctx, rand.Int64(), i18n.EN)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -48,8 +48,10 @@ erDiagram
     }
     user_settings {
         uuid user_id PK
+        boolean daily_review_enabled "default true"
         time daily_review_time "local, default 21:00"
         smallint weekly_review_dow "0=Sun..6=Sat"
+        boolean weekly_review_enabled "default true"
         time weekly_review_time "local, default 18:00"
         timestamptz updated_at
     }
@@ -148,8 +150,10 @@ CREATE INDEX ON user_identities (user_id);
 
 CREATE TABLE user_settings (
     user_id            uuid PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    daily_review_enabled  boolean NOT NULL DEFAULT true,
     daily_review_time  time     NOT NULL DEFAULT '21:00',
     weekly_review_dow  smallint NOT NULL DEFAULT 0 CHECK (weekly_review_dow BETWEEN 0 AND 6),
+    weekly_review_enabled boolean NOT NULL DEFAULT true,
     weekly_review_time time     NOT NULL DEFAULT '18:00',
     updated_at         timestamptz NOT NULL DEFAULT now()
 );
@@ -248,8 +252,8 @@ CREATE TABLE tg_dialog_states (
 
 1. **Registration** (one transaction): `users` → `user_identities` → `user_settings` → default `contexts` (names in the chosen locale: Home, Work, Calls, Internet, 15 minutes) → pending `daily_review` and `weekly_review` reminders.
 2. **Capture never waits for STT**: a voice message is inserted with `transcription = 'pending'` and `content = ''`, the user gets an instant reply, transcription runs in the background and updates `content`. On startup, rows with `transcription = 'pending'` are re-queued.
-3. **Rituals are self-rescheduling rows**: when a ritual reminder is sent, the next occurrence is inserted in the same transaction. Changing ritual times in settings replaces the pending row (the partial unique index guarantees there is only one).
-4. **Reminder delivery is at-least-once**: send first, then set `sent_at`. A crash between the two gives a duplicate, never a lost reminder. If Telegram answers "blocked by user", set `users.bot_blocked_at` and skip that user.
+3. **Rituals are self-rescheduling rows**: when a ritual reminder is sent, the next occurrence of that ritual (the first local time after now, so a long downtime does not send a backlog) is inserted in the same transaction. Changing ritual times, turning a ritual on or off, or changing the timezone replaces the pending rows (the partial unique index guarantees there is only one per ritual); a ritual that is off has none.
+4. **Reminder delivery is at-least-once**: send first, then set `sent_at`. A crash between the two gives a duplicate, never a lost reminder. If Telegram answers "blocked by user", set `users.bot_blocked_at` and skip that user; their rituals stop. When the user unblocks the bot (a `my_chat_member` update), `bot_blocked_at` is cleared and the rituals are scheduled again.
 5. **Item reminders**: entering `calendar` creates an `item_due` reminder (at `due_at`, or at 09:00 of the day in the user's timezone for all-day items — the evening `daily_review_time` would come too late on the day itself); entering `waiting` with `waiting_expected_at` creates a `waiting_followup`. Leaving the list or completing deletes the pending reminder.
 6. **Tenant scoping**: every query has `WHERE user_id = $1`; repository methods take `userID` as the first argument. Integration tests assert that user A cannot read or modify user B's rows.
 

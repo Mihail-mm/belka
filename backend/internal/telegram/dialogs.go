@@ -25,6 +25,8 @@ const (
 	stepNewContext     inputStep = "context_new"    // name of a context to add
 	stepRenameContext  inputStep = "context_rename" // new name of ContextID
 	stepTimezone       inputStep = "timezone"
+	stepDailyTime      inputStep = "daily_time"  // time of the daily inbox processing
+	stepWeeklyTime     inputStep = "weekly_time" // time of the weekly review
 )
 
 // Dialog is the bot's per-user state between messages: which item is being

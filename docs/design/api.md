@@ -53,7 +53,7 @@
 | PATCH | `/me` | `{ locale?, timezone? }` | `User` |
 | DELETE | `/me` | — | `204`; deletes the account and all data |
 | GET | `/me/settings` | — | `Settings` |
-| PATCH | `/me/settings` | `{ daily_review_time?, weekly_review_dow?, weekly_review_time? }` | `Settings`; ritual reminders are rescheduled immediately |
+| PATCH | `/me/settings` | `{ daily_review_enabled?, daily_review_time?, weekly_review_enabled?, weekly_review_dow?, weekly_review_time? }` | `Settings`; ritual reminders are rescheduled immediately |
 
 ### Items
 
@@ -127,7 +127,8 @@
 // User
 { "id": "…", "locale": "ru", "timezone": "Asia/Tbilisi" }
 // Settings
-{ "daily_review_time": "21:00", "weekly_review_dow": 0, "weekly_review_time": "18:00" }
+{ "daily_review_enabled": true, "daily_review_time": "21:00",
+  "weekly_review_enabled": true, "weekly_review_dow": 0, "weekly_review_time": "18:00" }
 // Project
 { "id": "…", "title": "…", "outcome": "…", "plan": "…", "status": "active", "completed_at": null }
 ```
@@ -147,10 +148,12 @@
 | `/someday`, `/notes` | Browse the list |
 | `/review` | Guided weekly review |
 | `/contexts` | Add / rename / delete contexts |
-| `/settings` | Language, timezone (ritual times come with the rituals) |
+| `/settings` | Language, timezone, ritual times (daily inbox processing, weekly review: on/off, day, time) |
 | `/help` | Short help |
 
 The command menu (`setMyCommands`) is published at startup in every locale.
+
+Ritual nudges: at the daily time the bot sends the number of Inbox items with a "Process" button (or praise for an empty Inbox); at the weekly time it reminds of the weekly review.
 
 Any other text or voice message = **capture to Inbox**. This is the default, so capture takes zero extra steps.
 
@@ -166,7 +169,9 @@ Any other text or voice message = **capture to Inbox**. This is the default, so 
 | `pg:<view>:<page>` | page of a list (offset pages of 10; a keyset cursor does not fit in 64 bytes). Views: `n` next, `w` waiting, `c` calendar, `s` someday, `o` notes, `p` projects |
 | `dn:<view>:<page>:<item>` | complete an item of `n`, `w` or `c`, then show the same page again |
 | `ro:<item>` | reopen item (planned) |
-| `set:ls`, `set:lang[:<locale>]`, `set:tz[:<IANA name>]`, `set:tzx` | `/settings`: show, choose / set the language, choose / set a timezone from the list, type another timezone (reply). Changing the timezone keeps the moment of timed calendar items and the date of all-day ones (their 09:00 reminders move along) |
+| `set:ls`, `set:lang[:<locale>]`, `set:tz[:<IANA name>]`, `set:tzx` | `/settings`: show, choose / set the language, choose / set a timezone from the list, type another timezone (reply). Changing the timezone keeps the moment of timed calendar items and the date of all-day ones (their 09:00 reminders move along); rituals keep their local time |
+| `set:dl[:<HH:MM>\|on\|off]`, `set:dlx`, `set:wk[:<HH:MM>\|on\|off]`, `set:wd:<0-6>`, `set:wkx` | `/settings`: the daily inbox processing (`dl`) and the weekly review (`wk`): show, set the hour (turns the ritual on), turn on / off, set the weekday (Sunday = 0), type another time `HH:MM` (reply) |
+| `ib` | the daily nudge's "Process" button: start clarifying, as `/inbox` |
 | `ctx:add`, `ctx:ren:<context>`, `ctx:del:<context>`, `ctx:rm:<context>`, `ctx:ls` | `/contexts`: add, rename, ask to delete, delete (confirmed), back to the list. Names are typed as a reply; at most 20 contexts |
 
 Button answers carry all their state in `callback_data`, so buttons work statelessly and a stale button on an already sorted item is answered with "already sorted". A pressed button's message is edited in place, which removes its buttons.
