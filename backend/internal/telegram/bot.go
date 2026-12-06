@@ -74,7 +74,11 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 		resp, err = b.handlers.Cancel(ctx, userID)
 	default:
 		if msg.Text != "" {
-			resp, err = b.handlers.Text(ctx, userID, msg.Text)
+			replyTo := 0
+			if msg.ReplyToMessage != nil {
+				replyTo = msg.ReplyToMessage.ID
+			}
+			resp, err = b.handlers.Text(ctx, userID, msg.Text, replyTo)
 		} else {
 			resp, err = b.handlers.Unsupported(ctx, userID)
 		}
@@ -137,13 +141,25 @@ func (b *Bot) respond(ctx context.Context, chatID int64, messageID int, resp Res
 	}
 }
 
+// send sends a new message. A Prompt is sent with ForceReply, so the client opens
+// a reply to it, and its ID is recorded: only replies to it answer the dialog.
 func (b *Bot) send(ctx context.Context, chatID int64, r Reply) {
 	params := &bot.SendMessageParams{ChatID: chatID, Text: r.Text}
-	if len(r.Keyboard) > 0 {
+	switch {
+	case r.Prompt:
+		params.ReplyMarkup = &models.ForceReply{ForceReply: true}
+	case len(r.Keyboard) > 0:
 		params.ReplyMarkup = inlineKeyboard(r.Keyboard)
 	}
-	if _, err := b.api.SendMessage(ctx, params); err != nil {
+	msg, err := b.api.SendMessage(ctx, params)
+	if err != nil {
 		b.logger.Error("send message", "telegram_user_id", chatID, "err", err)
+		return
+	}
+	if r.Prompt {
+		if err := b.handlers.Prompted(ctx, chatID, msg.ID); err != nil {
+			b.logger.Error("record prompt", "telegram_user_id", chatID, "err", err)
+		}
 	}
 }
 

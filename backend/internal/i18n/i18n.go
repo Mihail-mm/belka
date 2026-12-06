@@ -42,31 +42,32 @@ const (
 	Context15Min    Key = "context_15min"
 
 	// Clarify flow.
-	Yes            Key = "yes"
-	No             Key = "no"
-	QActionable    Key = "q_actionable"
-	QUseful        Key = "q_useful"
-	QMine          Key = "q_mine"
-	QNow           Key = "q_now"
-	QFixedDate     Key = "q_fixed_date"
-	QSingleStep    Key = "q_single_step"
-	QTwoMinutes    Key = "q_two_minutes"
-	QDoItNow       Key = "q_do_it_now"
-	DoneButton     Key = "done_button"
-	LaterButton    Key = "later_button"
-	AskContext     Key = "ask_context"
-	AskWaitingFor  Key = "ask_waiting_for"
-	AskDate        Key = "ask_date"
-	BadDate        Key = "bad_date"
-	PastDate       Key = "past_date"
-	AskOutcome     Key = "ask_outcome"
-	AskPlan        Key = "ask_plan"
-	AskFirstStep   Key = "ask_first_step"
-	EmptyAnswer    Key = "empty_answer"
-	Moved          Key = "moved" // format: item content, destination
-	InboxEmpty     Key = "inbox_empty"
-	AlreadySorted  Key = "already_sorted"
-	ClarifyStopped Key = "clarify_stopped"
+	Yes               Key = "yes"
+	No                Key = "no"
+	QActionable       Key = "q_actionable"
+	QUseful           Key = "q_useful"
+	QMine             Key = "q_mine"
+	QNow              Key = "q_now"
+	QFixedDate        Key = "q_fixed_date"
+	QSingleStep       Key = "q_single_step"
+	QTwoMinutes       Key = "q_two_minutes"
+	QDoItNow          Key = "q_do_it_now"
+	DoneButton        Key = "done_button"
+	LaterButton       Key = "later_button"
+	AskContext        Key = "ask_context"
+	AskWaitingFor     Key = "ask_waiting_for"
+	AskDate           Key = "ask_date"
+	BadDate           Key = "bad_date"
+	PastDate          Key = "past_date"
+	AskOutcome        Key = "ask_outcome"
+	AskPlan           Key = "ask_plan"
+	AskFirstStep      Key = "ask_first_step"
+	EmptyAnswer       Key = "empty_answer"
+	CapturedNotAnswer Key = "captured_not_answer" // text during a dialog that is not a reply to the question
+	Moved             Key = "moved"               // format: item content, destination
+	InboxEmpty        Key = "inbox_empty"
+	AlreadySorted     Key = "already_sorted"
+	ClarifyStopped    Key = "clarify_stopped"
 
 	// Destinations shown in Moved.
 	DestTrash    Key = "dest_trash"
@@ -107,31 +108,32 @@ var catalog = map[Locale]map[Key]string{
 		ContextInternet: "Интернет",
 		Context15Min:    "15 минут",
 
-		Yes:            "Да",
-		No:             "Нет",
-		QActionable:    "Это требует действий?",
-		QUseful:        "Пригодится позже?",
-		QMine:          "Это делаете вы?",
-		QNow:           "Это нужно делать сейчас, а не когда-нибудь?",
-		QFixedDate:     "Есть точная дата или время?",
-		QSingleStep:    "Это одно действие?",
-		QTwoMinutes:    "Займёт меньше 2 минут?",
-		QDoItNow:       "Сделайте прямо сейчас. Готово?",
-		DoneButton:     "✓ Сделано",
-		LaterButton:    "Позже",
-		AskContext:     "Где это можно сделать? Выберите контекст:",
-		AskWaitingFor:  "От кого ждёте? Напишите имя.",
-		AskDate:        "Когда? Напишите дату: 25.12 или 25.12 14:30",
-		BadDate:        "Не понял дату. Напишите так: 25.12 или 25.12 14:30",
-		PastDate:       "Эта дата уже прошла. Напишите будущую.",
-		AskOutcome:     "Это проект. Какой будет результат, когда он завершён?",
-		AskPlan:        "Примерный план? Напишите его или отправьте «-», чтобы пропустить.",
-		AskFirstStep:   "Какой первый шаг?",
-		EmptyAnswer:    "Напишите ответ текстом.",
-		Moved:          "✓ «%s» → %s",
-		InboxEmpty:     "Входящие пусты 🎉",
-		AlreadySorted:  "Это уже разобрано.",
-		ClarifyStopped: "Разбор остановлен. Продолжить — /inbox",
+		Yes:               "Да",
+		No:                "Нет",
+		QActionable:       "Это требует действий?",
+		QUseful:           "Пригодится позже?",
+		QMine:             "Это делаете вы?",
+		QNow:              "Это нужно делать сейчас, а не когда-нибудь?",
+		QFixedDate:        "Есть точная дата или время?",
+		QSingleStep:       "Это одно действие?",
+		QTwoMinutes:       "Займёт меньше 2 минут?",
+		QDoItNow:          "Сделайте прямо сейчас. Готово?",
+		DoneButton:        "✓ Сделано",
+		LaterButton:       "Позже",
+		AskContext:        "Где это можно сделать? Выберите контекст:",
+		AskWaitingFor:     "От кого ждёте? Напишите имя.",
+		AskDate:           "Когда? Напишите дату: 25.12 или 25.12 14:30",
+		BadDate:           "Не понял дату. Напишите так: 25.12 или 25.12 14:30",
+		PastDate:          "Эта дата уже прошла. Напишите будущую.",
+		AskOutcome:        "Это проект. Какой будет результат, когда он завершён?",
+		AskPlan:           "Примерный план? Напишите его или отправьте «-», чтобы пропустить.",
+		AskFirstStep:      "Какой первый шаг?",
+		EmptyAnswer:       "Напишите ответ текстом.",
+		CapturedNotAnswer: "✓ Во входящих. Чтобы ответить на мой вопрос, ответьте (reply) на его сообщение.",
+		Moved:             "✓ «%s» → %s",
+		InboxEmpty:        "Входящие пусты 🎉",
+		AlreadySorted:     "Это уже разобрано.",
+		ClarifyStopped:    "Разбор остановлен. Продолжить — /inbox",
 
 		DestTrash:    "Корзина",
 		DestNotes:    "Заметки",
@@ -153,31 +155,32 @@ var catalog = map[Locale]map[Key]string{
 		ContextInternet: "Internet",
 		Context15Min:    "15 minutes",
 
-		Yes:            "Yes",
-		No:             "No",
-		QActionable:    "Is it actionable?",
-		QUseful:        "Will it be useful later?",
-		QMine:          "Is it yours to do?",
-		QNow:           "Is it for now rather than someday?",
-		QFixedDate:     "Is there a fixed date or time?",
-		QSingleStep:    "Is it a single action?",
-		QTwoMinutes:    "Will it take less than 2 minutes?",
-		QDoItNow:       "Do it right now. Done?",
-		DoneButton:     "✓ Done",
-		LaterButton:    "Later",
-		AskContext:     "Where can it be done? Choose a context:",
-		AskWaitingFor:  "Who are you waiting for? Type a name.",
-		AskDate:        "When? Type a date as day.month: 25.12 or 25.12 14:30",
-		BadDate:        "I didn't get the date. Type it as day.month: 25.12 or 25.12 14:30",
-		PastDate:       "That date has passed. Type a future one.",
-		AskOutcome:     "It's a project. What does done look like?",
-		AskPlan:        "A rough plan? Type it or send “-” to skip.",
-		AskFirstStep:   "What is the first step?",
-		EmptyAnswer:    "Please type your answer.",
-		Moved:          "✓ “%s” → %s",
-		InboxEmpty:     "Inbox zero 🎉",
-		AlreadySorted:  "This has already been sorted.",
-		ClarifyStopped: "Sorting stopped. Resume with /inbox",
+		Yes:               "Yes",
+		No:                "No",
+		QActionable:       "Is it actionable?",
+		QUseful:           "Will it be useful later?",
+		QMine:             "Is it yours to do?",
+		QNow:              "Is it for now rather than someday?",
+		QFixedDate:        "Is there a fixed date or time?",
+		QSingleStep:       "Is it a single action?",
+		QTwoMinutes:       "Will it take less than 2 minutes?",
+		QDoItNow:          "Do it right now. Done?",
+		DoneButton:        "✓ Done",
+		LaterButton:       "Later",
+		AskContext:        "Where can it be done? Choose a context:",
+		AskWaitingFor:     "Who are you waiting for? Type a name.",
+		AskDate:           "When? Type a date as day.month: 25.12 or 25.12 14:30",
+		BadDate:           "I didn't get the date. Type it as day.month: 25.12 or 25.12 14:30",
+		PastDate:          "That date has passed. Type a future one.",
+		AskOutcome:        "It's a project. What does done look like?",
+		AskPlan:           "A rough plan? Type it or send “-” to skip.",
+		AskFirstStep:      "What is the first step?",
+		EmptyAnswer:       "Please type your answer.",
+		CapturedNotAnswer: "✓ In your inbox. To answer my question, reply to its message.",
+		Moved:             "✓ “%s” → %s",
+		InboxEmpty:        "Inbox zero 🎉",
+		AlreadySorted:     "This has already been sorted.",
+		ClarifyStopped:    "Sorting stopped. Resume with /inbox",
 
 		DestTrash:    "Trash",
 		DestNotes:    "Notes",

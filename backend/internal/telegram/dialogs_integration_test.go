@@ -32,7 +32,7 @@ func TestPGDialogsRoundTrip(t *testing.T) {
 	if err := s.Save(ctx, u.ID, first); err != nil {
 		t.Fatal(err)
 	}
-	second := Dialog{ItemID: first.ItemID, Step: stepFirstStep, Outcome: "done", Plan: "plan"}
+	second := Dialog{ItemID: first.ItemID, Step: stepFirstStep, PromptID: 17, Outcome: "done", Plan: "plan"}
 	if err := s.Save(ctx, u.ID, second); err != nil { // overwrites
 		t.Fatal(err)
 	}

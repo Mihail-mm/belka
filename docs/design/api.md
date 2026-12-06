@@ -168,4 +168,6 @@ Button answers carry all their state in `callback_data`, so buttons work statele
 
 Free-text answers (who you are waiting for, the calendar date, project outcome / plan / first step) are stored in `tg_dialog_states.state`, so a restart mid-dialog does not lose progress. Any button press, `/inbox` or `/cancel` ends the dialog.
 
+A free-text question is sent as a new message with `ForceReply`, and its message ID is stored in the dialog. Only a reply to that message is an answer; any other text is captured to the Inbox (with a hint to reply), so capture never breaks mid-dialog.
+
 Calendar dates are typed as `DD.MM`, `DD.MM HH:MM`, `DD.MM.YYYY` or `DD.MM.YYYY HH:MM` in the user's timezone; without a year the nearest future date is used.

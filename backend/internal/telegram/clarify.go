@@ -182,15 +182,22 @@ func (h *Handlers) expectInput(ctx context.Context, u identity.User, item gtd.It
 	if err := h.dialogs.Save(ctx, u.ID, d); err != nil {
 		return Response{}, err
 	}
-	r := Reply{Text: shown(item.Content) + "\n\n" + i18n.T(u.Locale, prompt)}
-	return Response{Replace: &r}, nil
+	// The pressed question keeps just the item; the prompt is a new message,
+	// because only a sent message can carry ForceReply.
+	r := Reply{Text: shown(item.Content)}
+	return Response{Replace: &r, Send: []Reply{promptFor(u, prompt)}}, nil
+}
+
+// promptFor is a free-text question; replies to it answer the dialog.
+func promptFor(u identity.User, k i18n.Key) Reply {
+	return Reply{Text: i18n.T(u.Locale, k), Prompt: true}
 }
 
 // answerInput handles the free-text answer the dialog is waiting for.
 func (h *Handlers) answerInput(ctx context.Context, u identity.User, d Dialog, text string) (Response, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return send(Reply{Text: i18n.T(u.Locale, i18n.EmptyAnswer)}), nil
+		return send(promptFor(u, i18n.EmptyAnswer)), nil
 	}
 	item, open, err := h.openInboxItem(ctx, u, d.ItemID)
 	if err != nil || !open {
@@ -211,9 +218,9 @@ func (h *Handlers) answerInput(ctx context.Context, u identity.User, d Dialog, t
 		dueAt, allDay, err := parseDue(text, h.now(), loc)
 		switch {
 		case errors.Is(err, errBadDate):
-			return send(Reply{Text: i18n.T(u.Locale, i18n.BadDate)}), nil
+			return send(promptFor(u, i18n.BadDate)), nil
 		case errors.Is(err, errPastDate):
-			return send(Reply{Text: i18n.T(u.Locale, i18n.PastDate)}), nil
+			return send(promptFor(u, i18n.PastDate)), nil
 		case err != nil:
 			return Response{}, err
 		}
@@ -233,7 +240,7 @@ func (h *Handlers) answerInput(ctx context.Context, u identity.User, d Dialog, t
 			return Response{}, err
 		}
 		fallthrough
-	case stepProjectContext: // text instead of a context button: show the buttons again
+	case stepProjectContext: // a reply instead of a context button: show the buttons again
 		r, err := h.contextChoice(ctx, u, item)
 		if err != nil {
 			return Response{}, err
@@ -248,7 +255,7 @@ func (h *Handlers) saveAndAsk(ctx context.Context, u identity.User, d Dialog, pr
 	if err := h.dialogs.Save(ctx, u.ID, d); err != nil {
 		return Response{}, err
 	}
-	return send(Reply{Text: i18n.T(u.Locale, prompt)}), nil
+	return send(promptFor(u, prompt)), nil
 }
 
 // finishInput applies a decision reached through a free-text answer.
