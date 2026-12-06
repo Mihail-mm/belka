@@ -67,13 +67,20 @@ func TestRollbackContextDeletionAfterContextWasDeleted(t *testing.T) {
 		t.Fatalf("roll back to 00001: %v", err)
 	}
 
-	// The done action is kept and points to a context again.
-	var context string
+	// The done action is kept, under the placeholder context.
+	var name string
 	if err := pool.QueryRow(ctx,
 		`SELECT c.name FROM items i JOIN contexts c ON c.id = i.context_id
 		 WHERE i.id = '00000000-0000-7000-8000-000000000004'`,
-	).Scan(&context); err != nil {
+	).Scan(&name); err != nil {
 		t.Fatalf("done action after rollback: %v", err)
 	}
-	t.Logf("done action is in context %q after rollback", context)
+	if name != "(deleted)" {
+		t.Fatalf("context after rollback = %q, want (deleted)", name)
+	}
+
+	// Up again works on the rolled-back data.
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate up after rollback: %v", err)
+	}
 }
