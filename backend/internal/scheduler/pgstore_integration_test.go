@@ -5,6 +5,7 @@ package scheduler
 import (
 	"context"
 	"math/rand/v2"
+	"strconv"
 	"testing"
 	"time"
 
@@ -154,7 +155,7 @@ func pendingRitual(t *testing.T, pool *pgxpool.Pool, telegramID int64, kind stri
 	if err := pool.QueryRow(t.Context(), `
 		SELECT r.fire_at FROM reminders r
 		JOIN user_identities ui ON ui.user_id = r.user_id AND ui.provider = 'telegram'
-		WHERE ui.external_id = $1::text AND r.kind = $2 AND r.sent_at IS NULL`, telegramID, kind,
+		WHERE ui.external_id = $1 AND r.kind = $2 AND r.sent_at IS NULL`, strconv.FormatInt(telegramID, 10), kind,
 	).Scan(&at); err != nil {
 		t.Fatalf("pending %s: %v", kind, err)
 	}
@@ -171,15 +172,15 @@ func TestPGStoreRitualsAreRescheduledWhenSent(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), `
 		UPDATE reminders r SET fire_at = now() - interval '1 minute'
 		FROM user_identities ui
-		WHERE ui.user_id = r.user_id AND ui.provider = 'telegram' AND ui.external_id = $1::text
-		  AND r.kind IN ('daily_review', 'weekly_review')`, telegramID,
+		WHERE ui.user_id = r.user_id AND ui.provider = 'telegram' AND ui.external_id = $1
+		  AND r.kind IN ('daily_review', 'weekly_review')`, strconv.FormatInt(telegramID, 10),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO items (id, user_id, list, content, source)
 		SELECT gen_random_uuid(), user_id, 'inbox', 'x', 'text' FROM user_identities
-		WHERE provider = 'telegram' AND external_id = $1::text`, telegramID,
+		WHERE provider = 'telegram' AND external_id = $1`, strconv.FormatInt(telegramID, 10),
 	); err != nil {
 		t.Fatal(err)
 	}
