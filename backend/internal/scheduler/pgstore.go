@@ -1,0 +1,110 @@
+package scheduler
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Mihail-mm/belka/backend/internal/i18n"
+)
+
+// PGStore keeps reminders in Postgres.
+type PGStore struct {
+	pool *pgxpool.Pool
+}
+
+// NewPGStore returns a store backed by pool.
+func NewPGStore(pool *pgxpool.Pool) *PGStore {
+	return &PGStore{pool: pool}
+}
+
+// deliverable selects the reminders the scheduler sends: unsent item reminders of Telegram
+// users who have not blocked the bot. NextFireAt and Due must agree on it, or the scheduler
+// would wake up for a reminder it never gets.
+const deliverable = `
+	FROM reminders r
+	JOIN users u ON u.id = r.user_id
+	JOIN user_identities ui ON ui.user_id = r.user_id AND ui.provider = 'telegram'
+	JOIN items i ON i.id = r.item_id AND i.user_id = r.user_id
+	WHERE r.sent_at IS NULL AND r.kind = 'item_due' AND u.bot_blocked_at IS NULL`
+
+// NextFireAt implements Store.
+func (s *PGStore) NextFireAt(ctx context.Context) (time.Time, bool, error) {
+	var at *time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT min(r.fire_at)`+deliverable).Scan(&at); err != nil {
+		return time.Time{}, false, fmt.Errorf("next reminder: %w", err)
+	}
+	if at == nil {
+		return time.Time{}, false, nil
+	}
+	return *at, true, nil
+}
+
+// Due implements Store.
+func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT r.id, ui.external_id, u.locale, u.timezone, i.id, i.content, i.due_at, i.due_all_day`+
+		deliverable+` AND r.fire_at <= $1
+		ORDER BY r.fire_at, r.id
+		LIMIT $2`, now, limit)
+	if err != nil {
+		return nil, fmt.Errorf("due reminders: %w", err)
+	}
+	reminders, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Reminder, error) {
+		var (
+			r          Reminder
+			telegramID string
+			locale     string
+		)
+		if err := row.Scan(&r.ID, &telegramID, &locale, &r.Timezone, &r.ItemID, &r.ItemContent, &r.DueAt, &r.DueAllDay); err != nil {
+			return Reminder{}, err
+		}
+		r.Locale = i18n.Locale(locale)
+		id, err := strconv.ParseInt(telegramID, 10, 64)
+		if err != nil {
+			return Reminder{}, fmt.Errorf("telegram id %q: %w", telegramID, err)
+		}
+		r.TelegramID = id
+		return r, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("due reminders: %w", err)
+	}
+	return reminders, nil
+}
+
+// MarkSent implements Store.
+func (s *PGStore) MarkSent(ctx context.Context, id uuid.UUID) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE reminders SET sent_at = now() WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("mark reminder sent: %w", err)
+	}
+	return nil
+}
+
+// MarkBlocked implements Store.
+func (s *PGStore) MarkBlocked(ctx context.Context, id uuid.UUID) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE users SET bot_blocked_at = now()
+			WHERE id = (SELECT user_id FROM reminders WHERE id = $1)`, id); err != nil {
+			return fmt.Errorf("mark user blocked: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE reminders SET sent_at = now() WHERE id = $1`, id); err != nil {
+			return fmt.Errorf("mark reminder sent: %w", err)
+		}
+		return nil
+	})
+}
+
+// Postpone implements Store.
+func (s *PGStore) Postpone(ctx context.Context, id uuid.UUID, until time.Time) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE reminders SET fire_at = $2 WHERE id = $1`, id, until); err != nil {
+		return fmt.Errorf("postpone reminder: %w", err)
+	}
+	return nil
+}

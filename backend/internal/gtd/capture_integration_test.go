@@ -21,7 +21,7 @@ func TestCaptureTextGoesToInbox(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, u.ID) })
 
-	id, err := NewService(pool).CaptureText(ctx, u.ID, "  buy milk  ")
+	id, err := NewService(pool, &wakes{}).CaptureText(ctx, u.ID, "  buy milk  ")
 	if err != nil {
 		t.Fatal(err)
 	}

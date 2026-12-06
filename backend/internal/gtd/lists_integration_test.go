@@ -33,7 +33,7 @@ func contents(entries []Entry) []string {
 
 func TestListPageNextIsGroupedByContext(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	user := newUser(t, pool)
 	contexts, err := s.Contexts(t.Context(), user)
 	if err != nil {
@@ -64,7 +64,7 @@ func TestListPageNextIsGroupedByContext(t *testing.T) {
 
 func TestListPagePagination(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	user := newUser(t, pool)
 	for _, c := range []string{"a", "b", "c"} {
 		clarified(t, s, user, c, Someday{})
@@ -85,7 +85,7 @@ func TestListPagePagination(t *testing.T) {
 
 func TestListPageCalendarAndWaitingFields(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	user := newUser(t, pool)
 	later := time.Date(2030, 5, 2, 10, 0, 0, 0, time.UTC)
 	sooner := time.Date(2030, 5, 1, 0, 0, 0, 0, time.UTC)
@@ -116,7 +116,7 @@ func TestListPageCalendarAndWaitingFields(t *testing.T) {
 
 func TestComplete(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	ctx := t.Context()
 	user := newUser(t, pool)
 
@@ -141,7 +141,7 @@ func TestComplete(t *testing.T) {
 
 func TestActiveProjectsCountNextActions(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	ctx := t.Context()
 	user := newUser(t, pool)
 	step := clarified(t, s, user, "kitchen", Project{Outcome: "new kitchen", FirstStep: "call", FirstContextID: firstContext(t, s, user)})
