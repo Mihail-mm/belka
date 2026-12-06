@@ -48,12 +48,16 @@ type Button struct {
 type Reply struct {
 	Text     string
 	Keyboard [][]Button
+	// Prompt asks for a free-text answer: the message is sent with ForceReply,
+	// and its ID is reported back with Handlers.Prompted. Only in Response.Send.
+	Prompt bool
 }
 
 // Response is what the bot does in answer to an update.
 type Response struct {
 	// Replace replaces the message whose button was pressed (callbacks only).
 	// Replacing also removes its buttons, so they cannot be pressed twice.
+	// Never a Prompt: Telegram cannot add ForceReply to an edited message.
 	Replace *Reply
 	// Send are new messages, in order.
 	Send []Reply
@@ -126,8 +130,9 @@ func (h *Handlers) Cancel(ctx context.Context, telegramID int64) (Response, erro
 	return send(Reply{Text: i18n.T(u.Locale, i18n.ClarifyStopped)}), nil
 }
 
-// Text handles a text message: an expected free-text answer, an unknown command, or a capture.
-func (h *Handlers) Text(ctx context.Context, telegramID int64, text string) (Response, error) {
+// Text handles a text message: an answer to the bot's question, an unknown command, or a capture.
+// replyTo is the ID of the message this one replies to, 0 if it is not a reply.
+func (h *Handlers) Text(ctx context.Context, telegramID int64, text string, replyTo int) (Response, error) {
 	u, ok, err := h.user(ctx, telegramID)
 	if err != nil || !ok {
 		return startFirst(err)
@@ -139,13 +144,36 @@ func (h *Handlers) Text(ctx context.Context, telegramID int64, text string) (Res
 	if err != nil {
 		return Response{}, err
 	}
-	if d.Step != stepNone {
+	if d.Step != stepNone && replyTo != 0 && replyTo == d.PromptID {
 		return h.answerInput(ctx, u, d, text)
 	}
 	if _, err := h.gtd.CaptureText(ctx, u.ID, text); err != nil {
 		return Response{}, err
 	}
+	if d.Step != stepNone {
+		return send(Reply{Text: i18n.T(u.Locale, i18n.CapturedNotAnswer)}), nil
+	}
 	return send(Reply{Text: i18n.T(u.Locale, i18n.Captured)}), nil
+}
+
+// Prompted records the Telegram message ID of a sent Prompt, so that replies to it answer the dialog.
+func (h *Handlers) Prompted(ctx context.Context, telegramID int64, messageID int) error {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("prompt sent to an unregistered user")
+	}
+	d, err := h.dialogs.Load(ctx, u.ID)
+	if err != nil {
+		return err
+	}
+	if d.Step == stepNone {
+		return nil // the dialog ended (button, /inbox, /cancel) before the prompt was recorded
+	}
+	d.PromptID = messageID
+	return h.dialogs.Save(ctx, u.ID, d)
 }
 
 // Unsupported answers messages the bot cannot handle yet (voice, photos, ...).

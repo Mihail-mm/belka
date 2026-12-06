@@ -27,9 +27,13 @@ const (
 // Dialog is the bot's per-user state between messages: which item is being
 // clarified and which free-text answer is expected. Button answers are carried
 // in callback data and need no state.
+//
+// Only a reply to the latest prompt (PromptID) answers the dialog; any other
+// text is captured to the Inbox, so capture never breaks mid-dialog.
 type Dialog struct {
 	ItemID    uuid.UUID `json:"item_id"`
 	Step      inputStep `json:"step"`
+	PromptID  int       `json:"prompt_id,omitempty"` // Telegram message ID of the latest question
 	Outcome   string    `json:"outcome,omitempty"`
 	Plan      string    `json:"plan,omitempty"`
 	FirstStep string    `json:"first_step,omitempty"`

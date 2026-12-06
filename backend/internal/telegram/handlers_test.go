@@ -123,6 +123,9 @@ type harness struct {
 	ids     *fakeIdentity
 	gtd     *fakeGTD
 	dialogs *fakeDialogs
+	// Telegram message IDs, as the bot would assign them to sent messages.
+	lastMessageID int
+	lastPromptID  int
 }
 
 func newHarness(t *testing.T) *harness {
@@ -158,17 +161,43 @@ func (x *harness) capture(u identity.User, content string) uuid.UUID {
 	return id
 }
 
+// must checks the response and delivers it like Bot.respond: sent prompts are reported with Prompted.
 func (x *harness) must(r Response, err error) Response {
 	x.t.Helper()
 	if err != nil {
 		x.t.Fatal(err)
 	}
 	assertCallbackData(x.t, r)
+	if r.Replace != nil && r.Replace.Prompt {
+		x.t.Fatalf("Replace %q is a prompt; Telegram cannot add ForceReply to an edited message", r.Replace.Text)
+	}
+	for _, s := range r.Send {
+		x.lastMessageID++
+		if s.Prompt {
+			x.lastPromptID = x.lastMessageID
+			if err := x.h.Prompted(x.t.Context(), tgUser, x.lastMessageID); err != nil {
+				x.t.Fatal(err)
+			}
+		}
+	}
 	return r
 }
 
-func (x *harness) text(s string) Response { return x.must(x.h.Text(x.t.Context(), tgUser, s)) }
-func (x *harness) inbox() Response        { return x.must(x.h.Inbox(x.t.Context(), tgUser)) }
+// text sends a plain message; answer replies to the latest prompt; replyTo replies to message id.
+func (x *harness) text(s string) Response { return x.replyTo(0, s) }
+
+func (x *harness) answer(s string) Response {
+	x.t.Helper()
+	if x.lastPromptID == 0 {
+		x.t.Fatal("no prompt to answer")
+	}
+	return x.replyTo(x.lastPromptID, s)
+}
+
+func (x *harness) replyTo(id int, s string) Response {
+	return x.must(x.h.Text(x.t.Context(), tgUser, s, id))
+}
+func (x *harness) inbox() Response { return x.must(x.h.Inbox(x.t.Context(), tgUser)) }
 
 // press presses the button with the given label in reply r.
 func (x *harness) press(r Reply, label string) Response {
@@ -353,9 +382,10 @@ func TestClarifyWaitingByText(t *testing.T) {
 	r := x.inbox()
 	r = x.press(last(r), i18n.T(i18n.EN, i18n.Yes)) // actionable
 	r = x.press(last(r), i18n.T(i18n.EN, i18n.No))  // not mine
-	wantText(t, *r.Replace, i18n.T(i18n.EN, i18n.AskWaitingFor))
+	wantText(t, *r.Replace, "report from Nino")
+	wantText(t, last(r), i18n.T(i18n.EN, i18n.AskWaitingFor))
 
-	r = x.text("  Nino ")
+	r = x.answer("  Nino ")
 	if got, want := x.gtd.decisions[id], (gtd.Waiting{For: "Nino"}); got != want {
 		t.Fatalf("decision = %#v, want %#v", got, want)
 	}
@@ -376,15 +406,16 @@ func TestClarifyCalendarByText(t *testing.T) {
 	for _, label := range []string{"Yes", "Yes", "No", "Yes"} { // actionable, mine, not now, fixed date
 		r = x.press(last(r), label)
 	}
-	wantText(t, *r.Replace, i18n.T(i18n.EN, i18n.AskDate))
+	wantText(t, last(r), i18n.T(i18n.EN, i18n.AskDate))
 
-	wantText(t, last(x.text("tomorrow")), i18n.T(i18n.EN, i18n.BadDate))
-	wantText(t, last(x.text("01.01.2020")), i18n.T(i18n.EN, i18n.PastDate))
+	// Each error is a new prompt; the next answer replies to it.
+	wantText(t, last(x.answer("tomorrow")), i18n.T(i18n.EN, i18n.BadDate))
+	wantText(t, last(x.answer("01.01.2020")), i18n.T(i18n.EN, i18n.PastDate))
 	if _, decided := x.gtd.decisions[id]; decided {
 		t.Fatal("decided on an invalid date")
 	}
 
-	x.text("25.12 14:30")
+	x.answer("25.12 14:30")
 	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
 	want := gtd.Calendar{DueAt: time.Date(2026, 12, 25, 14, 30, 0, 0, tbilisi), AllDay: false}
 	got, ok := x.gtd.decisions[id].(gtd.Calendar)
@@ -402,14 +433,14 @@ func TestClarifyProject(t *testing.T) {
 	for _, label := range []string{"Yes", "Yes", "Yes", "No"} { // actionable, mine, now, not single step
 		r = x.press(last(r), label)
 	}
-	wantText(t, *r.Replace, i18n.T(i18n.EN, i18n.AskOutcome))
-	wantText(t, last(x.text("new kitchen installed")), i18n.T(i18n.EN, i18n.AskPlan))
-	wantText(t, last(x.text(i18n.SkipAnswer)), i18n.T(i18n.EN, i18n.AskFirstStep))
-	r = x.text("call the designer")
+	wantText(t, last(r), i18n.T(i18n.EN, i18n.AskOutcome))
+	wantText(t, last(x.answer("new kitchen installed")), i18n.T(i18n.EN, i18n.AskPlan))
+	wantText(t, last(x.answer(i18n.SkipAnswer)), i18n.T(i18n.EN, i18n.AskFirstStep))
+	r = x.answer("call the designer")
 	wantText(t, last(r), i18n.T(i18n.EN, i18n.AskContext))
 
-	// Typing instead of choosing shows the contexts again.
-	wantText(t, last(x.text("hmm")), i18n.T(i18n.EN, i18n.AskContext))
+	// Replying again instead of choosing shows the contexts again.
+	wantText(t, last(x.answer("hmm")), i18n.T(i18n.EN, i18n.AskContext))
 
 	x.press(last(r), "Calls")
 	want := gtd.Project{Outcome: "new kitchen installed", Plan: "", FirstStep: "call the designer", FirstContextID: x.gtd.contexts[1].ID}
@@ -429,6 +460,45 @@ func TestStaleButtonIsReportedAsAlreadySorted(t *testing.T) {
 
 	r := x.press(question, "No") // the first button again, after the item was sorted
 	wantText(t, *r.Replace, i18n.T(i18n.EN, i18n.AlreadySorted))
+}
+
+// Only a reply to the latest prompt answers it; any other text is a capture,
+// so a thought typed mid-dialog is never lost.
+func TestTextDuringDialogIsCapturedUnlessReplyToPrompt(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	id := x.capture(u, "report from Nino")
+	r := x.press(last(x.inbox()), "Yes") // actionable → "yours?"
+	x.press(last(r), "No")               // not mine → "who?"
+	prompt := x.lastPromptID
+
+	wantText(t, last(x.text("buy bread")), i18n.T(i18n.EN, i18n.CapturedNotAnswer))
+	wantText(t, last(x.replyTo(prompt-1, "call mom")), i18n.T(i18n.EN, i18n.CapturedNotAnswer)) // reply to another message
+	if _, decided := x.gtd.decisions[id]; decided {
+		t.Fatal("a non-reply answered the question")
+	}
+	if len(x.gtd.items) != 3 {
+		t.Fatalf("items = %d, want both texts captured", len(x.gtd.items))
+	}
+	if x.dialogs.m[u.ID].Step != stepWaitingFor {
+		t.Fatal("capture ended the dialog")
+	}
+
+	x.replyTo(prompt, "Nino")
+	if got, want := x.gtd.decisions[id], (gtd.Waiting{For: "Nino"}); got != want {
+		t.Fatalf("decision = %#v, want %#v", got, want)
+	}
+}
+
+func TestPromptedAfterDialogEndedIsIgnored(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	if err := x.h.Prompted(t.Context(), tgUser, 7); err != nil {
+		t.Fatal(err)
+	}
+	if _, open := x.dialogs.m[u.ID]; open {
+		t.Fatal("Prompted started a dialog")
+	}
 }
 
 func TestCommandDuringDialogKeepsDialog(t *testing.T) {
