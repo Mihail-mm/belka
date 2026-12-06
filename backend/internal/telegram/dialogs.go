@@ -24,6 +24,7 @@ const (
 	stepProjectContext inputStep = "project_context"
 	stepNewContext     inputStep = "context_new"    // name of a context to add
 	stepRenameContext  inputStep = "context_rename" // new name of ContextID
+	stepTimezone       inputStep = "timezone"
 )
 
 // Dialog is the bot's per-user state between messages: which item is being
