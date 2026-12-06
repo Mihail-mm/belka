@@ -2,159 +2,477 @@ package telegram
 
 import (
 	"context"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
 )
 
-// fakeIdentity keeps users in memory, keyed by Telegram ID.
-type fakeIdentity struct {
-	users map[int64]identity.User
-}
+// ---- fakes ----
 
-func newFakeIdentity() *fakeIdentity { return &fakeIdentity{users: map[int64]identity.User{}} }
+type fakeIdentity struct{ users map[int64]identity.User }
 
-func (f *fakeIdentity) FindByTelegramID(_ context.Context, telegramID int64) (identity.User, error) {
-	u, ok := f.users[telegramID]
+func (f *fakeIdentity) FindByTelegramID(_ context.Context, tg int64) (identity.User, error) {
+	u, ok := f.users[tg]
 	if !ok {
 		return identity.User{}, identity.ErrNotFound
 	}
 	return u, nil
 }
 
-func (f *fakeIdentity) RegisterTelegram(_ context.Context, telegramID int64, locale i18n.Locale) (identity.User, error) {
-	if _, ok := f.users[telegramID]; ok {
+func (f *fakeIdentity) RegisterTelegram(_ context.Context, tg int64, l i18n.Locale) (identity.User, error) {
+	if _, ok := f.users[tg]; ok {
 		return identity.User{}, identity.ErrAlreadyRegistered
 	}
-	u := identity.User{ID: uuid.New(), Locale: locale}
-	f.users[telegramID] = u
+	u := identity.User{ID: uuid.New(), Locale: l, Timezone: "Asia/Tbilisi"}
+	f.users[tg] = u
 	return u, nil
 }
 
-// fakeCapture records captured texts.
-type fakeCapture struct {
-	captured []string
+type fakeItem struct {
+	gtd.Item
+	created int
 }
 
-func (f *fakeCapture) CaptureText(_ context.Context, _ uuid.UUID, content string) (uuid.UUID, error) {
-	f.captured = append(f.captured, content)
-	return uuid.New(), nil
+// fakeGTD keeps items in memory and records clarify decisions.
+type fakeGTD struct {
+	items     map[uuid.UUID]*fakeItem
+	contexts  []gtd.Context
+	decisions map[uuid.UUID]gtd.Decision
+	seq       int
 }
+
+func newFakeGTD() *fakeGTD {
+	return &fakeGTD{
+		items:     map[uuid.UUID]*fakeItem{},
+		contexts:  []gtd.Context{{ID: uuid.New(), Name: "Home"}, {ID: uuid.New(), Name: "Calls"}, {ID: uuid.New(), Name: "Work"}},
+		decisions: map[uuid.UUID]gtd.Decision{},
+	}
+}
+
+func (f *fakeGTD) CaptureText(_ context.Context, _ uuid.UUID, content string) (uuid.UUID, error) {
+	f.seq++
+	id := uuid.New()
+	f.items[id] = &fakeItem{Item: gtd.Item{ID: id, List: gtd.ListInbox, Content: content}, created: f.seq}
+	return id, nil
+}
+
+func (f *fakeGTD) OldestInbox(context.Context, uuid.UUID) (gtd.Item, error) {
+	var oldest *fakeItem
+	for _, it := range f.items {
+		if it.List == gtd.ListInbox && !it.Done && (oldest == nil || it.created < oldest.created) {
+			oldest = it
+		}
+	}
+	if oldest == nil {
+		return gtd.Item{}, gtd.ErrInboxEmpty
+	}
+	return oldest.Item, nil
+}
+
+func (f *fakeGTD) Item(_ context.Context, _ uuid.UUID, id uuid.UUID) (gtd.Item, error) {
+	it, ok := f.items[id]
+	if !ok {
+		return gtd.Item{}, gtd.ErrNotFound
+	}
+	return it.Item, nil
+}
+
+func (f *fakeGTD) Contexts(context.Context, uuid.UUID) ([]gtd.Context, error) { return f.contexts, nil }
+
+func (f *fakeGTD) Clarify(_ context.Context, _ uuid.UUID, id uuid.UUID, d gtd.Decision) error {
+	it, ok := f.items[id]
+	if !ok || it.List != gtd.ListInbox || it.Done {
+		return gtd.ErrNotInInbox
+	}
+	f.decisions[id] = d
+	if _, done := d.(gtd.DoneNow); done {
+		it.Done = true
+	} else {
+		it.List = "clarified"
+	}
+	return nil
+}
+
+type fakeDialogs struct{ m map[uuid.UUID]Dialog }
+
+func (f *fakeDialogs) Load(_ context.Context, u uuid.UUID) (Dialog, error) { return f.m[u], nil }
+func (f *fakeDialogs) Save(_ context.Context, u uuid.UUID, d Dialog) error {
+	f.m[u] = d
+	return nil
+}
+
+func (f *fakeDialogs) Clear(_ context.Context, u uuid.UUID) error {
+	delete(f.m, u)
+	return nil
+}
+
+// ---- harness ----
 
 const tgUser int64 = 42
 
-func TestStartAsksNewUserForLanguage(t *testing.T) {
-	h := NewHandlers(newFakeIdentity(), &fakeCapture{})
+type harness struct {
+	t       *testing.T
+	h       *Handlers
+	ids     *fakeIdentity
+	gtd     *fakeGTD
+	dialogs *fakeDialogs
+}
 
-	reply, err := h.Start(t.Context(), tgUser)
+func newHarness(t *testing.T) *harness {
+	ids := &fakeIdentity{users: map[int64]identity.User{}}
+	g := newFakeGTD()
+	d := &fakeDialogs{m: map[uuid.UUID]Dialog{}}
+	h := NewHandlers(ids, g, d)
+	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reply.Text != i18n.ChooseLanguage {
-		t.Fatalf("text = %q, want language choice", reply.Text)
+	h.now = func() time.Time { return time.Date(2026, 12, 6, 15, 0, 0, 0, tbilisi) }
+	return &harness{t: t, h: h, ids: ids, gtd: g, dialogs: d}
+}
+
+// registered registers the Telegram user with the English locale and returns the user.
+func (x *harness) registered() identity.User {
+	x.t.Helper()
+	u, err := x.ids.RegisterTelegram(x.t.Context(), tgUser, i18n.EN)
+	if err != nil {
+		x.t.Fatal(err)
 	}
-	if len(reply.Keyboard) != 1 || len(reply.Keyboard[0]) != len(i18n.Locales) {
-		t.Fatalf("keyboard = %+v, want one button per locale", reply.Keyboard)
+	return u
+}
+
+// capture puts content into the user's Inbox and returns the item ID.
+func (x *harness) capture(u identity.User, content string) uuid.UUID {
+	x.t.Helper()
+	id, err := x.gtd.CaptureText(x.t.Context(), u.ID, content)
+	if err != nil {
+		x.t.Fatal(err)
 	}
-	for _, btn := range reply.Keyboard[0] {
-		if len(btn.Data) > 64 {
-			t.Errorf("callback data %q exceeds Telegram's 64-byte limit", btn.Data)
+	return id
+}
+
+func (x *harness) must(r Response, err error) Response {
+	x.t.Helper()
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	assertCallbackData(x.t, r)
+	return r
+}
+
+func (x *harness) text(s string) Response { return x.must(x.h.Text(x.t.Context(), tgUser, s)) }
+func (x *harness) inbox() Response        { return x.must(x.h.Inbox(x.t.Context(), tgUser)) }
+
+// press presses the button with the given label in reply r.
+func (x *harness) press(r Reply, label string) Response {
+	x.t.Helper()
+	for _, row := range r.Keyboard {
+		for _, b := range row {
+			if b.Text == label {
+				return x.must(x.h.Callback(x.t.Context(), tgUser, b.Data))
+			}
+		}
+	}
+	x.t.Fatalf("no button %q in %q (keyboard %v)", label, r.Text, r.Keyboard)
+	return Response{}
+}
+
+// last returns the newest message of a response: the last sent one, or Replace if nothing is sent.
+func last(r Response) Reply {
+	if len(r.Send) > 0 {
+		return r.Send[len(r.Send)-1]
+	}
+	return *r.Replace
+}
+
+// assertCallbackData checks Telegram's 64-byte limit on every button.
+func assertCallbackData(t *testing.T, r Response) {
+	t.Helper()
+	replies := r.Send
+	if r.Replace != nil {
+		replies = append([]Reply{*r.Replace}, replies...)
+	}
+	for _, reply := range replies {
+		for _, row := range reply.Keyboard {
+			for _, b := range row {
+				if len(b.Data) > 64 {
+					t.Errorf("callback data %q is %d bytes, Telegram allows 64", b.Data, len(b.Data))
+				}
+			}
 		}
 	}
 }
 
-func TestChooseLanguageRegistersUser(t *testing.T) {
-	ids := newFakeIdentity()
-	h := NewHandlers(ids, &fakeCapture{})
-
-	reply, err := h.ChooseLanguage(t.Context(), tgUser, "lang:ru")
-	if err != nil {
-		t.Fatal(err)
+func wantText(t *testing.T, got Reply, want string) {
+	t.Helper()
+	if !strings.Contains(got.Text, want) {
+		t.Fatalf("reply %q does not contain %q", got.Text, want)
 	}
-	if got := ids.users[tgUser].Locale; got != i18n.RU {
+}
+
+// ---- registration and capture ----
+
+func TestStartAsksNewUserForLanguage(t *testing.T) {
+	x := newHarness(t)
+	r := x.must(x.h.Start(t.Context(), tgUser))
+	wantText(t, last(r), i18n.ChooseLanguage)
+	if len(last(r).Keyboard[0]) != len(i18n.Locales) {
+		t.Fatalf("keyboard = %v, want one button per locale", last(r).Keyboard)
+	}
+}
+
+func TestChooseLanguageRegistersAndRemovesButtons(t *testing.T) {
+	x := newHarness(t)
+	start := x.must(x.h.Start(t.Context(), tgUser))
+
+	r := x.press(last(start), "Русский")
+
+	if got := x.ids.users[tgUser].Locale; got != i18n.RU {
 		t.Fatalf("registered locale = %q, want ru", got)
 	}
-	if reply.Text != i18n.T(i18n.RU, i18n.Welcome) {
-		t.Fatalf("text = %q, want welcome in ru", reply.Text)
+	if r.Replace == nil || len(r.Replace.Keyboard) != 0 {
+		t.Fatalf("want the language message replaced without buttons, got %+v", r)
 	}
+	wantText(t, *r.Replace, i18n.T(i18n.RU, i18n.Welcome))
+
+	// A second tap (e.g. from another device) greets in the original language.
+	again := x.press(last(start), "English")
+	wantText(t, *again.Replace, i18n.T(i18n.RU, i18n.Welcome))
 }
 
-// A second tap on a language button must greet, not fail.
-func TestChooseLanguageTwiceGreets(t *testing.T) {
-	h := NewHandlers(newFakeIdentity(), &fakeCapture{})
-	if _, err := h.ChooseLanguage(t.Context(), tgUser, "lang:en"); err != nil {
-		t.Fatal(err)
+func TestTextIsCapturedOnlyForRegisteredUsers(t *testing.T) {
+	x := newHarness(t)
+	wantText(t, last(x.text("buy milk")), i18n.StartFirst)
+	if len(x.gtd.items) != 0 {
+		t.Fatal("captured a message from an unregistered user")
 	}
 
-	reply, err := h.ChooseLanguage(t.Context(), tgUser, "lang:ru")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reply.Text != i18n.T(i18n.EN, i18n.Welcome) {
-		t.Fatalf("text = %q, want welcome in the originally chosen locale", reply.Text)
-	}
-}
-
-func TestChooseLanguageRejectsUnknownLocale(t *testing.T) {
-	h := NewHandlers(newFakeIdentity(), &fakeCapture{})
-	if _, err := h.ChooseLanguage(t.Context(), tgUser, "lang:de"); err == nil {
-		t.Fatal("expected an error for an unsupported locale")
-	}
-}
-
-func TestTextIsCapturedForRegisteredUser(t *testing.T) {
-	capture := &fakeCapture{}
-	h := NewHandlers(newFakeIdentity(), capture)
-	if _, err := h.ChooseLanguage(t.Context(), tgUser, "lang:en"); err != nil {
-		t.Fatal(err)
-	}
-
-	reply, err := h.Text(t.Context(), tgUser, "buy milk")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(capture.captured) != 1 || capture.captured[0] != "buy milk" {
-		t.Fatalf("captured = %v, want [buy milk]", capture.captured)
-	}
-	if reply.Text != i18n.T(i18n.EN, i18n.Captured) {
-		t.Fatalf("text = %q, want captured confirmation", reply.Text)
-	}
-}
-
-func TestTextFromUnregisteredUserIsNotCaptured(t *testing.T) {
-	capture := &fakeCapture{}
-	h := NewHandlers(newFakeIdentity(), capture)
-
-	reply, err := h.Text(t.Context(), tgUser, "buy milk")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(capture.captured) != 0 {
-		t.Fatalf("captured = %v, want nothing", capture.captured)
-	}
-	if reply.Text != i18n.StartFirst {
-		t.Fatalf("text = %q, want start-first hint", reply.Text)
+	x.registered()
+	wantText(t, last(x.text("buy milk")), i18n.T(i18n.EN, i18n.Captured))
+	if len(x.gtd.items) != 1 {
+		t.Fatalf("items = %d, want 1", len(x.gtd.items))
 	}
 }
 
 func TestUnknownCommandIsNotCaptured(t *testing.T) {
-	capture := &fakeCapture{}
-	h := NewHandlers(newFakeIdentity(), capture)
-	if _, err := h.ChooseLanguage(t.Context(), tgUser, "lang:en"); err != nil {
-		t.Fatal(err)
+	x := newHarness(t)
+	x.registered()
+	wantText(t, last(x.text("/whatever")), i18n.T(i18n.EN, i18n.UnknownCommand))
+	if len(x.gtd.items) != 0 {
+		t.Fatal("captured an unknown command")
+	}
+}
+
+// ---- clarify flow ----
+
+func TestInboxEmpty(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	wantText(t, last(x.inbox()), i18n.T(i18n.EN, i18n.InboxEmpty))
+}
+
+// Each case walks the flow from "Is it actionable?" by pressing buttons
+// and checks the resulting decision.
+func TestClarifyByButtons(t *testing.T) {
+	en := func(k i18n.Key) string { return i18n.T(i18n.EN, k) }
+	yes, no := en(i18n.Yes), en(i18n.No)
+	tests := []struct {
+		name    string
+		presses []string
+		want    func(g *fakeGTD) gtd.Decision
+	}{
+		{"trash", []string{no, no}, func(*fakeGTD) gtd.Decision { return gtd.Trash{} }},
+		{"note", []string{no, yes}, func(*fakeGTD) gtd.Decision { return gtd.Note{} }},
+		{"someday", []string{yes, yes, no, no}, func(*fakeGTD) gtd.Decision { return gtd.Someday{} }},
+		{"done now", []string{yes, yes, yes, yes, yes, en(i18n.DoneButton)}, func(*fakeGTD) gtd.Decision { return gtd.DoneNow{} }},
+		{
+			"next, over 2 minutes",
+			[]string{yes, yes, yes, yes, no, "Calls"},
+			func(g *fakeGTD) gtd.Decision { return gtd.Next{ContextID: g.contexts[1].ID} },
+		},
+		{
+			"next, 2 minutes but later",
+			[]string{yes, yes, yes, yes, yes, en(i18n.LaterButton), "Home"},
+			func(g *fakeGTD) gtd.Decision { return gtd.Next{ContextID: g.contexts[0].ID} },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			x := newHarness(t)
+			u := x.registered()
+			id := x.capture(u, "buy milk")
+
+			r := x.inbox()
+			for _, label := range tt.presses {
+				r = x.press(last(r), label)
+			}
+
+			if got, want := x.gtd.decisions[id], tt.want(x.gtd); !reflect.DeepEqual(got, want) {
+				t.Fatalf("decision = %#v, want %#v", got, want)
+			}
+			if r.Replace == nil {
+				t.Fatal("want the question message replaced with the result")
+			}
+			wantText(t, *r.Replace, "buy milk")
+			wantText(t, last(Response{Send: r.Send}), en(i18n.InboxEmpty))
+		})
+	}
+}
+
+func TestClarifyMovesOnToTheNextItem(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	x.capture(u, "first")
+	x.capture(u, "second")
+
+	r := x.inbox()
+	wantText(t, last(r), "first")
+	r = x.press(last(r), i18n.T(i18n.EN, i18n.No))  // not actionable
+	r = x.press(last(r), i18n.T(i18n.EN, i18n.Yes)) // useful → notes
+
+	wantText(t, *r.Replace, "first")
+	if len(r.Send) != 1 {
+		t.Fatalf("want the next item sent, got %+v", r.Send)
+	}
+	wantText(t, r.Send[0], "second")
+	wantText(t, r.Send[0], i18n.T(i18n.EN, i18n.QActionable))
+}
+
+func TestClarifyWaitingByText(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	id := x.capture(u, "report from Nino")
+
+	r := x.inbox()
+	r = x.press(last(r), i18n.T(i18n.EN, i18n.Yes)) // actionable
+	r = x.press(last(r), i18n.T(i18n.EN, i18n.No))  // not mine
+	wantText(t, *r.Replace, i18n.T(i18n.EN, i18n.AskWaitingFor))
+
+	r = x.text("  Nino ")
+	if got, want := x.gtd.decisions[id], (gtd.Waiting{For: "Nino"}); got != want {
+		t.Fatalf("decision = %#v, want %#v", got, want)
+	}
+	wantText(t, r.Send[0], i18n.T(i18n.EN, i18n.DestWaiting))
+	if _, open := x.dialogs.m[u.ID]; open {
+		t.Fatal("dialog was not cleared")
+	}
+	// The next text is a capture again, not an answer.
+	wantText(t, last(x.text("new thought")), i18n.T(i18n.EN, i18n.Captured))
+}
+
+func TestClarifyCalendarByText(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	id := x.capture(u, "dentist")
+
+	r := x.inbox()
+	for _, label := range []string{"Yes", "Yes", "No", "Yes"} { // actionable, mine, not now, fixed date
+		r = x.press(last(r), label)
+	}
+	wantText(t, *r.Replace, i18n.T(i18n.EN, i18n.AskDate))
+
+	wantText(t, last(x.text("tomorrow")), i18n.T(i18n.EN, i18n.BadDate))
+	wantText(t, last(x.text("01.01.2020")), i18n.T(i18n.EN, i18n.PastDate))
+	if _, decided := x.gtd.decisions[id]; decided {
+		t.Fatal("decided on an invalid date")
 	}
 
-	reply, err := h.Text(t.Context(), tgUser, "/inbox")
-	if err != nil {
-		t.Fatal(err)
+	x.text("25.12 14:30")
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	want := gtd.Calendar{DueAt: time.Date(2026, 12, 25, 14, 30, 0, 0, tbilisi), AllDay: false}
+	got, ok := x.gtd.decisions[id].(gtd.Calendar)
+	if !ok || !got.DueAt.Equal(want.DueAt) || got.AllDay != want.AllDay {
+		t.Fatalf("decision = %#v, want %#v", x.gtd.decisions[id], want)
 	}
-	if len(capture.captured) != 0 {
-		t.Fatalf("captured = %v, want nothing", capture.captured)
+}
+
+func TestClarifyProject(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	id := x.capture(u, "renovate the kitchen")
+
+	r := x.inbox()
+	for _, label := range []string{"Yes", "Yes", "Yes", "No"} { // actionable, mine, now, not single step
+		r = x.press(last(r), label)
 	}
-	if reply.Text != i18n.T(i18n.EN, i18n.UnknownCommand) {
-		t.Fatalf("text = %q, want unknown command", reply.Text)
+	wantText(t, *r.Replace, i18n.T(i18n.EN, i18n.AskOutcome))
+	wantText(t, last(x.text("new kitchen installed")), i18n.T(i18n.EN, i18n.AskPlan))
+	wantText(t, last(x.text(i18n.SkipAnswer)), i18n.T(i18n.EN, i18n.AskFirstStep))
+	r = x.text("call the designer")
+	wantText(t, last(r), i18n.T(i18n.EN, i18n.AskContext))
+
+	// Typing instead of choosing shows the contexts again.
+	wantText(t, last(x.text("hmm")), i18n.T(i18n.EN, i18n.AskContext))
+
+	x.press(last(r), "Calls")
+	want := gtd.Project{Outcome: "new kitchen installed", Plan: "", FirstStep: "call the designer", FirstContextID: x.gtd.contexts[1].ID}
+	if got := x.gtd.decisions[id]; got != want {
+		t.Fatalf("decision = %#v, want %#v", got, want)
+	}
+}
+
+func TestStaleButtonIsReportedAsAlreadySorted(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	x.capture(u, "x")
+
+	question := last(x.inbox())
+	useful := last(x.press(question, "No")) // not actionable → "useful later?"
+	x.press(useful, "No")                   // → trash
+
+	r := x.press(question, "No") // the first button again, after the item was sorted
+	wantText(t, *r.Replace, i18n.T(i18n.EN, i18n.AlreadySorted))
+}
+
+func TestCommandDuringDialogKeepsDialog(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	x.capture(u, "x")
+	r := x.press(last(x.inbox()), "Yes") // actionable → "yours?"
+	x.press(last(r), "No")               // not mine → "who?"
+
+	wantText(t, last(x.text("/unknown")), i18n.T(i18n.EN, i18n.UnknownCommand))
+	if x.dialogs.m[u.ID].Step != stepWaitingFor {
+		t.Fatalf("dialog step = %q, want %q", x.dialogs.m[u.ID].Step, stepWaitingFor)
+	}
+
+	wantText(t, last(x.must(x.h.Cancel(t.Context(), tgUser))), i18n.T(i18n.EN, i18n.ClarifyStopped))
+	if _, open := x.dialogs.m[u.ID]; open {
+		t.Fatal("/cancel did not clear the dialog")
+	}
+}
+
+func TestLongContentIsShortenedInMessages(t *testing.T) {
+	long := strings.Repeat("я", maxShownContent+50)
+	got := shown(long)
+	if n := len([]rune(got)); n != maxShownContent+1 {
+		t.Fatalf("shown length = %d runes, want %d", n, maxShownContent+1)
+	}
+	if shown("short") != "short" {
+		t.Fatal("short content must be shown as is")
+	}
+}
+
+func TestIDEncodingRoundTrip(t *testing.T) {
+	for range 100 {
+		id := uuid.New()
+		enc := encodeID(id)
+		if len(enc) != 22 {
+			t.Fatalf("encoded length = %d, want 22", len(enc))
+		}
+		dec, err := decodeID(enc)
+		if err != nil || dec != id {
+			t.Fatalf("decode(encode(%s)) = %s, %v", id, dec, err)
+		}
+	}
+	if _, err := decodeID("not base64!"); err == nil {
+		t.Fatal("want an error for invalid input")
 	}
 }

@@ -1,0 +1,87 @@
+package telegram
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// inputStep is a free-text answer the bot is waiting for.
+type inputStep string
+
+const (
+	stepNone           inputStep = ""
+	stepWaitingFor     inputStep = "waiting_for"
+	stepDate           inputStep = "date"
+	stepOutcome        inputStep = "project_outcome"
+	stepPlan           inputStep = "project_plan"
+	stepFirstStep      inputStep = "project_first_step"
+	stepProjectContext inputStep = "project_context"
+)
+
+// Dialog is the bot's per-user state between messages: which item is being
+// clarified and which free-text answer is expected. Button answers are carried
+// in callback data and need no state.
+type Dialog struct {
+	ItemID    uuid.UUID `json:"item_id"`
+	Step      inputStep `json:"step"`
+	Outcome   string    `json:"outcome,omitempty"`
+	Plan      string    `json:"plan,omitempty"`
+	FirstStep string    `json:"first_step,omitempty"`
+}
+
+// PGDialogs stores dialogs in the tg_dialog_states table.
+type PGDialogs struct {
+	pool *pgxpool.Pool
+}
+
+// NewPGDialogs returns a dialog store backed by pool.
+func NewPGDialogs(pool *pgxpool.Pool) *PGDialogs {
+	return &PGDialogs{pool: pool}
+}
+
+// Load returns the user's dialog, or a zero Dialog (Step == stepNone) if there is none.
+func (s *PGDialogs) Load(ctx context.Context, userID uuid.UUID) (Dialog, error) {
+	var raw []byte
+	err := s.pool.QueryRow(ctx, `SELECT state FROM tg_dialog_states WHERE user_id = $1`, userID).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Dialog{}, nil
+	}
+	if err != nil {
+		return Dialog{}, fmt.Errorf("load dialog: %w", err)
+	}
+	var d Dialog
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return Dialog{}, fmt.Errorf("decode dialog: %w", err)
+	}
+	return d, nil
+}
+
+// Save stores the user's dialog, replacing the previous one.
+func (s *PGDialogs) Save(ctx context.Context, userID uuid.UUID, d Dialog) error {
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return fmt.Errorf("encode dialog: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO tg_dialog_states (user_id, state) VALUES ($1, $2)
+		ON CONFLICT (user_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()`,
+		userID, raw,
+	); err != nil {
+		return fmt.Errorf("save dialog: %w", err)
+	}
+	return nil
+}
+
+// Clear removes the user's dialog, if any.
+func (s *PGDialogs) Clear(ctx context.Context, userID uuid.UUID) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM tg_dialog_states WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("clear dialog: %w", err)
+	}
+	return nil
+}

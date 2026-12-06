@@ -40,7 +40,47 @@ const (
 	ContextCalls    Key = "context_calls"
 	ContextInternet Key = "context_internet"
 	Context15Min    Key = "context_15min"
+
+	// Clarify flow.
+	Yes            Key = "yes"
+	No             Key = "no"
+	QActionable    Key = "q_actionable"
+	QUseful        Key = "q_useful"
+	QMine          Key = "q_mine"
+	QNow           Key = "q_now"
+	QFixedDate     Key = "q_fixed_date"
+	QSingleStep    Key = "q_single_step"
+	QTwoMinutes    Key = "q_two_minutes"
+	QDoItNow       Key = "q_do_it_now"
+	DoneButton     Key = "done_button"
+	LaterButton    Key = "later_button"
+	AskContext     Key = "ask_context"
+	AskWaitingFor  Key = "ask_waiting_for"
+	AskDate        Key = "ask_date"
+	BadDate        Key = "bad_date"
+	PastDate       Key = "past_date"
+	AskOutcome     Key = "ask_outcome"
+	AskPlan        Key = "ask_plan"
+	AskFirstStep   Key = "ask_first_step"
+	EmptyAnswer    Key = "empty_answer"
+	Moved          Key = "moved" // format: item content, destination
+	InboxEmpty     Key = "inbox_empty"
+	AlreadySorted  Key = "already_sorted"
+	ClarifyStopped Key = "clarify_stopped"
+
+	// Destinations shown in Moved.
+	DestTrash    Key = "dest_trash"
+	DestNotes    Key = "dest_notes"
+	DestSomeday  Key = "dest_someday"
+	DestDone     Key = "dest_done"
+	DestNext     Key = "dest_next"
+	DestWaiting  Key = "dest_waiting"
+	DestCalendar Key = "dest_calendar"
+	DestProject  Key = "dest_project"
 )
+
+// SkipAnswer skips an optional free-text answer (the project plan).
+const SkipAnswer = "-"
 
 // DefaultContexts are created for every new user, in this order.
 var DefaultContexts = []Key{ContextHome, ContextWork, ContextCalls, ContextInternet, Context15Min}
@@ -57,7 +97,7 @@ var LanguageNames = map[Locale]string{RU: "Русский", EN: "English"}
 
 var catalog = map[Locale]map[Key]string{
 	RU: {
-		Welcome:         "Готово! Пишите сюда всё, что приходит в голову, — я сохраню это во «Входящие». Разберём позже.",
+		Welcome:         "Готово! Пишите сюда всё, что приходит в голову, — я сохраню это во «Входящие». Разобрать их — /inbox.",
 		Captured:        "✓ Во входящих",
 		UnknownCommand:  "Такой команды пока нет.",
 		OnlyText:        "Пока я понимаю только текст. Голосовые — скоро.",
@@ -66,9 +106,44 @@ var catalog = map[Locale]map[Key]string{
 		ContextCalls:    "Звонки",
 		ContextInternet: "Интернет",
 		Context15Min:    "15 минут",
+
+		Yes:            "Да",
+		No:             "Нет",
+		QActionable:    "Это требует действий?",
+		QUseful:        "Пригодится позже?",
+		QMine:          "Это делаете вы?",
+		QNow:           "Это нужно делать сейчас, а не когда-нибудь?",
+		QFixedDate:     "Есть точная дата или время?",
+		QSingleStep:    "Это одно действие?",
+		QTwoMinutes:    "Займёт меньше 2 минут?",
+		QDoItNow:       "Сделайте прямо сейчас. Готово?",
+		DoneButton:     "✓ Сделано",
+		LaterButton:    "Позже",
+		AskContext:     "Где это можно сделать? Выберите контекст:",
+		AskWaitingFor:  "От кого ждёте? Напишите имя.",
+		AskDate:        "Когда? Напишите дату: 25.12 или 25.12 14:30",
+		BadDate:        "Не понял дату. Напишите так: 25.12 или 25.12 14:30",
+		PastDate:       "Эта дата уже прошла. Напишите будущую.",
+		AskOutcome:     "Это проект. Какой будет результат, когда он завершён?",
+		AskPlan:        "Примерный план? Напишите его или отправьте «-», чтобы пропустить.",
+		AskFirstStep:   "Какой первый шаг?",
+		EmptyAnswer:    "Напишите ответ текстом.",
+		Moved:          "✓ «%s» → %s",
+		InboxEmpty:     "Входящие пусты 🎉",
+		AlreadySorted:  "Это уже разобрано.",
+		ClarifyStopped: "Разбор остановлен. Продолжить — /inbox",
+
+		DestTrash:    "Корзина",
+		DestNotes:    "Заметки",
+		DestSomeday:  "Когда-нибудь",
+		DestDone:     "Сделано",
+		DestNext:     "Следующие действия",
+		DestWaiting:  "Ожидание",
+		DestCalendar: "Календарь",
+		DestProject:  "Проекты",
 	},
 	EN: {
-		Welcome:         "All set! Send me anything that comes to mind — I'll keep it in your Inbox. We'll sort it out later.",
+		Welcome:         "All set! Send me anything that comes to mind — I'll keep it in your Inbox. Sort it out with /inbox.",
 		Captured:        "✓ In your inbox",
 		UnknownCommand:  "No such command yet.",
 		OnlyText:        "For now I only understand text. Voice messages are coming soon.",
@@ -77,6 +152,41 @@ var catalog = map[Locale]map[Key]string{
 		ContextCalls:    "Calls",
 		ContextInternet: "Internet",
 		Context15Min:    "15 minutes",
+
+		Yes:            "Yes",
+		No:             "No",
+		QActionable:    "Is it actionable?",
+		QUseful:        "Will it be useful later?",
+		QMine:          "Is it yours to do?",
+		QNow:           "Is it for now rather than someday?",
+		QFixedDate:     "Is there a fixed date or time?",
+		QSingleStep:    "Is it a single action?",
+		QTwoMinutes:    "Will it take less than 2 minutes?",
+		QDoItNow:       "Do it right now. Done?",
+		DoneButton:     "✓ Done",
+		LaterButton:    "Later",
+		AskContext:     "Where can it be done? Choose a context:",
+		AskWaitingFor:  "Who are you waiting for? Type a name.",
+		AskDate:        "When? Type a date as day.month: 25.12 or 25.12 14:30",
+		BadDate:        "I didn't get the date. Type it as day.month: 25.12 or 25.12 14:30",
+		PastDate:       "That date has passed. Type a future one.",
+		AskOutcome:     "It's a project. What does done look like?",
+		AskPlan:        "A rough plan? Type it or send “-” to skip.",
+		AskFirstStep:   "What is the first step?",
+		EmptyAnswer:    "Please type your answer.",
+		Moved:          "✓ “%s” → %s",
+		InboxEmpty:     "Inbox zero 🎉",
+		AlreadySorted:  "This has already been sorted.",
+		ClarifyStopped: "Sorting stopped. Resume with /inbox",
+
+		DestTrash:    "Trash",
+		DestNotes:    "Notes",
+		DestSomeday:  "Someday/Maybe",
+		DestDone:     "Done",
+		DestNext:     "Next actions",
+		DestWaiting:  "Waiting for",
+		DestCalendar: "Calendar",
+		DestProject:  "Projects",
 	},
 }
 

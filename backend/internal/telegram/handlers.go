@@ -5,15 +5,16 @@ package telegram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
 )
-
-const languageCallbackPrefix = "lang:"
 
 // Identity finds and registers users.
 type Identity interface {
@@ -21,9 +22,20 @@ type Identity interface {
 	RegisterTelegram(ctx context.Context, telegramID int64, locale i18n.Locale) (identity.User, error)
 }
 
-// Capture stores captured thoughts.
-type Capture interface {
+// GTD captures and clarifies items.
+type GTD interface {
 	CaptureText(ctx context.Context, userID uuid.UUID, content string) (uuid.UUID, error)
+	OldestInbox(ctx context.Context, userID uuid.UUID) (gtd.Item, error)
+	Item(ctx context.Context, userID, itemID uuid.UUID) (gtd.Item, error)
+	Contexts(ctx context.Context, userID uuid.UUID) ([]gtd.Context, error)
+	Clarify(ctx context.Context, userID, itemID uuid.UUID, d gtd.Decision) error
+}
+
+// Dialogs stores per-user dialog state between messages.
+type Dialogs interface {
+	Load(ctx context.Context, userID uuid.UUID) (Dialog, error)
+	Save(ctx context.Context, userID uuid.UUID, d Dialog) error
+	Clear(ctx context.Context, userID uuid.UUID) error
 }
 
 // Button is an inline keyboard button.
@@ -32,85 +44,169 @@ type Button struct {
 	Data string
 }
 
-// Reply is what the bot sends back.
+// Reply is one bot message.
 type Reply struct {
 	Text     string
 	Keyboard [][]Button
 }
 
+// Response is what the bot does in answer to an update.
+type Response struct {
+	// Replace replaces the message whose button was pressed (callbacks only).
+	// Replacing also removes its buttons, so they cannot be pressed twice.
+	Replace *Reply
+	// Send are new messages, in order.
+	Send []Reply
+}
+
+func send(replies ...Reply) Response { return Response{Send: replies} }
+
 // Handlers implement the bot's behaviour independently of the Telegram transport.
 type Handlers struct {
 	identity Identity
-	capture  Capture
+	gtd      GTD
+	dialogs  Dialogs
+	now      func() time.Time
 }
 
 // NewHandlers returns Handlers using the given services.
-func NewHandlers(id Identity, c Capture) *Handlers {
-	return &Handlers{identity: id, capture: c}
+func NewHandlers(id Identity, g GTD, d Dialogs) *Handlers {
+	return &Handlers{identity: id, gtd: g, dialogs: d, now: time.Now}
+}
+
+// user returns the registered user, or ok == false if the Telegram account is not registered.
+func (h *Handlers) user(ctx context.Context, telegramID int64) (u identity.User, ok bool, err error) {
+	u, err = h.identity.FindByTelegramID(ctx, telegramID)
+	if errors.Is(err, identity.ErrNotFound) {
+		return identity.User{}, false, nil
+	}
+	if err != nil {
+		return identity.User{}, false, err
+	}
+	return u, true, nil
 }
 
 // Start greets a registered user or asks a new one to choose a language.
-func (h *Handlers) Start(ctx context.Context, telegramID int64) (Reply, error) {
-	u, err := h.identity.FindByTelegramID(ctx, telegramID)
-	if errors.Is(err, identity.ErrNotFound) {
-		return languageChoice(), nil
-	}
+func (h *Handlers) Start(ctx context.Context, telegramID int64) (Response, error) {
+	u, ok, err := h.user(ctx, telegramID)
 	if err != nil {
-		return Reply{}, err
+		return Response{}, err
 	}
-	return Reply{Text: i18n.T(u.Locale, i18n.Welcome)}, nil
+	if !ok {
+		return send(languageChoice()), nil
+	}
+	return send(Reply{Text: i18n.T(u.Locale, i18n.Welcome)}), nil
 }
 
-// ChooseLanguage registers the user with the language from callback data "lang:<locale>".
-func (h *Handlers) ChooseLanguage(ctx context.Context, telegramID int64, data string) (Reply, error) {
-	locale, err := i18n.ParseLocale(strings.TrimPrefix(data, languageCallbackPrefix))
+// Inbox starts clarifying from the oldest Inbox item, abandoning any unfinished dialog.
+func (h *Handlers) Inbox(ctx context.Context, telegramID int64) (Response, error) {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return startFirst(err)
+	}
+	if err := h.dialogs.Clear(ctx, u.ID); err != nil {
+		return Response{}, err
+	}
+	next, err := h.nextInboxItem(ctx, u)
 	if err != nil {
-		return Reply{}, err
+		return Response{}, err
 	}
-	u, err := h.identity.RegisterTelegram(ctx, telegramID, locale)
-	if errors.Is(err, identity.ErrAlreadyRegistered) {
-		return h.Start(ctx, telegramID)
-	}
-	if err != nil {
-		return Reply{}, err
-	}
-	return Reply{Text: i18n.T(u.Locale, i18n.Welcome)}, nil
+	return send(next), nil
 }
 
-// Text captures a text message into the Inbox. Unknown commands are not captured.
-func (h *Handlers) Text(ctx context.Context, telegramID int64, text string) (Reply, error) {
-	u, err := h.identity.FindByTelegramID(ctx, telegramID)
-	if errors.Is(err, identity.ErrNotFound) {
-		return Reply{Text: i18n.StartFirst}, nil
+// Cancel stops clarifying.
+func (h *Handlers) Cancel(ctx context.Context, telegramID int64) (Response, error) {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return startFirst(err)
 	}
-	if err != nil {
-		return Reply{}, err
+	if err := h.dialogs.Clear(ctx, u.ID); err != nil {
+		return Response{}, err
+	}
+	return send(Reply{Text: i18n.T(u.Locale, i18n.ClarifyStopped)}), nil
+}
+
+// Text handles a text message: an expected free-text answer, an unknown command, or a capture.
+func (h *Handlers) Text(ctx context.Context, telegramID int64, text string) (Response, error) {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return startFirst(err)
 	}
 	if strings.HasPrefix(text, "/") {
-		return Reply{Text: i18n.T(u.Locale, i18n.UnknownCommand)}, nil
+		return send(Reply{Text: i18n.T(u.Locale, i18n.UnknownCommand)}), nil
 	}
-	if _, err := h.capture.CaptureText(ctx, u.ID, text); err != nil {
-		return Reply{}, err
+	d, err := h.dialogs.Load(ctx, u.ID)
+	if err != nil {
+		return Response{}, err
 	}
-	return Reply{Text: i18n.T(u.Locale, i18n.Captured)}, nil
+	if d.Step != stepNone {
+		return h.answerInput(ctx, u, d, text)
+	}
+	if _, err := h.gtd.CaptureText(ctx, u.ID, text); err != nil {
+		return Response{}, err
+	}
+	return send(Reply{Text: i18n.T(u.Locale, i18n.Captured)}), nil
 }
 
 // Unsupported answers messages the bot cannot handle yet (voice, photos, ...).
-func (h *Handlers) Unsupported(ctx context.Context, telegramID int64) (Reply, error) {
-	u, err := h.identity.FindByTelegramID(ctx, telegramID)
-	if errors.Is(err, identity.ErrNotFound) {
-		return Reply{Text: i18n.StartFirst}, nil
+func (h *Handlers) Unsupported(ctx context.Context, telegramID int64) (Response, error) {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return startFirst(err)
+	}
+	return send(Reply{Text: i18n.T(u.Locale, i18n.OnlyText)}), nil
+}
+
+// Callback handles an inline button press.
+func (h *Handlers) Callback(ctx context.Context, telegramID int64, data string) (Response, error) {
+	if locale, ok := strings.CutPrefix(data, languagePrefix); ok {
+		return h.chooseLanguage(ctx, telegramID, locale)
+	}
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return startFirst(err)
+	}
+	switch {
+	case strings.HasPrefix(data, questionPrefix):
+		return h.answerQuestion(ctx, u, data)
+	case strings.HasPrefix(data, contextPrefix):
+		return h.chooseContext(ctx, u, data)
+	default:
+		return Response{}, fmt.Errorf("unknown callback data %q", data)
+	}
+}
+
+const languagePrefix = "lang:"
+
+// chooseLanguage registers the user with the chosen locale.
+func (h *Handlers) chooseLanguage(ctx context.Context, telegramID int64, code string) (Response, error) {
+	locale, err := i18n.ParseLocale(code)
+	if err != nil {
+		return Response{}, err
+	}
+	u, err := h.identity.RegisterTelegram(ctx, telegramID, locale)
+	if errors.Is(err, identity.ErrAlreadyRegistered) {
+		u, err = h.identity.FindByTelegramID(ctx, telegramID)
 	}
 	if err != nil {
-		return Reply{}, err
+		return Response{}, err
 	}
-	return Reply{Text: i18n.T(u.Locale, i18n.OnlyText)}, nil
+	welcome := Reply{Text: i18n.T(u.Locale, i18n.Welcome)}
+	return Response{Replace: &welcome}, nil
 }
 
 func languageChoice() Reply {
 	row := make([]Button, 0, len(i18n.Locales))
 	for _, l := range i18n.Locales {
-		row = append(row, Button{Text: i18n.LanguageNames[l], Data: languageCallbackPrefix + string(l)})
+		row = append(row, Button{Text: i18n.LanguageNames[l], Data: languagePrefix + string(l)})
 	}
 	return Reply{Text: i18n.ChooseLanguage, Keyboard: [][]Button{row}}
+}
+
+// startFirst is the answer to an unregistered user, or passes err through.
+func startFirst(err error) (Response, error) {
+	if err != nil {
+		return Response{}, err
+	}
+	return send(Reply{Text: i18n.StartFirst}), nil
 }
