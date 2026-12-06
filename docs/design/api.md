@@ -145,12 +145,12 @@
 | `/projects` | Active projects; ⚠ marks projects without a next action |
 | `/waiting`, `/calendar` | Browse the list (calendar by date, ⚠ overdue); buttons: ✓ done |
 | `/someday`, `/notes` | Browse the list |
-
-The command menu (`setMyCommands`) is published at startup in every locale.
 | `/review` | Guided weekly review |
 | `/contexts` | Add / rename / delete contexts |
 | `/settings` | Language, timezone (ritual times come with the rituals) |
 | `/help` | Short help |
+
+The command menu (`setMyCommands`) is published at startup in every locale.
 
 Any other text or voice message = **capture to Inbox**. This is the default, so capture takes zero extra steps.
 
