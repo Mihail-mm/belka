@@ -22,13 +22,16 @@ type Identity interface {
 	RegisterTelegram(ctx context.Context, telegramID int64, locale i18n.Locale) (identity.User, error)
 }
 
-// GTD captures and clarifies items.
+// GTD captures, clarifies, lists and completes items.
 type GTD interface {
 	CaptureText(ctx context.Context, userID uuid.UUID, content string) (uuid.UUID, error)
 	OldestInbox(ctx context.Context, userID uuid.UUID) (gtd.Item, error)
 	Item(ctx context.Context, userID, itemID uuid.UUID) (gtd.Item, error)
 	Contexts(ctx context.Context, userID uuid.UUID) ([]gtd.Context, error)
 	Clarify(ctx context.Context, userID, itemID uuid.UUID, d gtd.Decision) error
+	ListPage(ctx context.Context, userID uuid.UUID, list gtd.List, page, size int) ([]gtd.Entry, bool, error)
+	Complete(ctx context.Context, userID, itemID uuid.UUID) error
+	ActiveProjects(ctx context.Context, userID uuid.UUID, page, size int) ([]gtd.ProjectSummary, bool, error)
 }
 
 // Dialogs stores per-user dialog state between messages.
@@ -199,6 +202,10 @@ func (h *Handlers) Callback(ctx context.Context, telegramID int64, data string) 
 		return h.answerQuestion(ctx, u, data)
 	case strings.HasPrefix(data, contextPrefix):
 		return h.chooseContext(ctx, u, data)
+	case strings.HasPrefix(data, pagePrefix):
+		return h.showPage(ctx, u, data)
+	case strings.HasPrefix(data, donePrefix):
+		return h.complete(ctx, u, data)
 	default:
 		return Response{}, fmt.Errorf("unknown callback data %q", data)
 	}

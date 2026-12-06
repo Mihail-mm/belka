@@ -69,7 +69,17 @@ const (
 	AlreadySorted     Key = "already_sorted"
 	ClarifyStopped    Key = "clarify_stopped"
 
-	// Destinations shown in Moved.
+	// Lists.
+	ListEmpty    Key = "list_empty"
+	WaitingLine  Key = "waiting_line" // format: content, who, since
+	Completed    Key = "completed"    // format: item content
+	NoNextAction Key = "no_next_action"
+
+	// Command menu; list commands use the Dest* names.
+	CmdInbox  Key = "cmd_inbox"
+	CmdCancel Key = "cmd_cancel"
+
+	// Destinations shown in Moved, also list titles.
 	DestTrash    Key = "dest_trash"
 	DestNotes    Key = "dest_notes"
 	DestSomeday  Key = "dest_someday"
@@ -98,7 +108,7 @@ var LanguageNames = map[Locale]string{RU: "Русский", EN: "English"}
 
 var catalog = map[Locale]map[Key]string{
 	RU: {
-		Welcome:         "Готово! Пишите сюда всё, что приходит в голову, — я сохраню это во «Входящие». Разобрать их — /inbox.",
+		Welcome:         "Готово! Пишите сюда всё, что приходит в голову, — я сохраню это во «Входящие». Разобрать их — /inbox, списки — в меню команд.",
 		Captured:        "✓ Во входящих",
 		UnknownCommand:  "Такой команды пока нет.",
 		OnlyText:        "Пока я понимаю только текст. Голосовые — скоро.",
@@ -135,6 +145,13 @@ var catalog = map[Locale]map[Key]string{
 		AlreadySorted:     "Это уже разобрано.",
 		ClarifyStopped:    "Разбор остановлен. Продолжить — /inbox",
 
+		ListEmpty:    "Здесь пусто.",
+		WaitingLine:  "%s — %s, с %s",
+		Completed:    "✓ Выполнено: «%s»",
+		NoNextAction: "⚠ — нет следующего действия",
+		CmdInbox:     "Разобрать входящие",
+		CmdCancel:    "Остановить разбор",
+
 		DestTrash:    "Корзина",
 		DestNotes:    "Заметки",
 		DestSomeday:  "Когда-нибудь",
@@ -145,7 +162,7 @@ var catalog = map[Locale]map[Key]string{
 		DestProject:  "Проекты",
 	},
 	EN: {
-		Welcome:         "All set! Send me anything that comes to mind — I'll keep it in your Inbox. Sort it out with /inbox.",
+		Welcome:         "All set! Send me anything that comes to mind — I'll keep it in your Inbox. Sort it out with /inbox; your lists are in the command menu.",
 		Captured:        "✓ In your inbox",
 		UnknownCommand:  "No such command yet.",
 		OnlyText:        "For now I only understand text. Voice messages are coming soon.",
@@ -181,6 +198,13 @@ var catalog = map[Locale]map[Key]string{
 		InboxEmpty:        "Inbox zero 🎉",
 		AlreadySorted:     "This has already been sorted.",
 		ClarifyStopped:    "Sorting stopped. Resume with /inbox",
+
+		ListEmpty:    "Nothing here.",
+		WaitingLine:  "%s — %s, since %s",
+		Completed:    "✓ Done: “%s”",
+		NoNextAction: "⚠ — no next action",
+		CmdInbox:     "Sort the inbox",
+		CmdCancel:    "Stop sorting",
 
 		DestTrash:    "Trash",
 		DestNotes:    "Notes",

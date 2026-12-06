@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,7 @@ func (f *fakeIdentity) RegisterTelegram(_ context.Context, tg int64, l i18n.Loca
 
 type fakeItem struct {
 	gtd.Item
+	entry   gtd.Entry // list fields (context, due date, ...) shown by ListPage
 	created int
 }
 
@@ -44,8 +46,55 @@ type fakeItem struct {
 type fakeGTD struct {
 	items     map[uuid.UUID]*fakeItem
 	contexts  []gtd.Context
+	projects  []gtd.ProjectSummary
 	decisions map[uuid.UUID]gtd.Decision
 	seq       int
+}
+
+// put adds an item straight into a list; e carries its list fields.
+func (f *fakeGTD) put(list gtd.List, content string, e gtd.Entry) uuid.UUID {
+	f.seq++
+	id := uuid.New()
+	e.ID, e.Content = id, content
+	f.items[id] = &fakeItem{Item: gtd.Item{ID: id, List: list, Content: content}, entry: e, created: f.seq}
+	return id
+}
+
+// ListPage returns open items of list in creation order (the real ordering is tested against Postgres).
+func (f *fakeGTD) ListPage(_ context.Context, _ uuid.UUID, list gtd.List, page, size int) ([]gtd.Entry, bool, error) {
+	var open []*fakeItem
+	for _, it := range f.items {
+		if it.List == list && !it.Done {
+			open = append(open, it)
+		}
+	}
+	slices.SortFunc(open, func(a, b *fakeItem) int { return a.created - b.created })
+	entries := make([]gtd.Entry, 0, len(open))
+	for _, it := range open {
+		entries = append(entries, it.entry)
+	}
+	entries, more := pageOf(entries, page, size)
+	return entries, more, nil
+}
+
+func (f *fakeGTD) Complete(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
+	it, ok := f.items[id]
+	if !ok || it.Done || !slices.Contains([]gtd.List{gtd.ListNext, gtd.ListWaiting, gtd.ListCalendar}, it.List) {
+		return gtd.ErrNotOpen
+	}
+	it.Done = true
+	return nil
+}
+
+func (f *fakeGTD) ActiveProjects(_ context.Context, _ uuid.UUID, page, size int) ([]gtd.ProjectSummary, bool, error) {
+	projects, more := pageOf(f.projects, page, size)
+	return projects, more, nil
+}
+
+func pageOf[T any](all []T, page, size int) ([]T, bool) {
+	from := min(page*size, len(all))
+	to := min(from+size, len(all))
+	return all[from:to], to < len(all)
 }
 
 func newFakeGTD() *fakeGTD {
