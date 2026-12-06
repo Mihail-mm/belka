@@ -38,7 +38,32 @@ func NewBot(ctx context.Context, token string, handlers *Handlers, logger *slog.
 	}
 	b.api = api
 	b.usernames = append([]string{me.Username}, me.ActiveUsernames...)
+	if err := b.setMenu(ctx); err != nil {
+		return nil, err
+	}
 	return b, nil
+}
+
+// setMenu publishes the command menu in every locale; English is the default for other languages.
+func (b *Bot) setMenu(ctx context.Context) error {
+	for _, l := range i18n.Locales {
+		if _, err := b.api.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: menu(l), LanguageCode: string(l)}); err != nil {
+			return fmt.Errorf("telegram setMyCommands %s: %w", l, err)
+		}
+	}
+	if _, err := b.api.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: menu(i18n.EN)}); err != nil {
+		return fmt.Errorf("telegram setMyCommands default: %w", err)
+	}
+	return nil
+}
+
+// menu lists the bot's commands with descriptions in locale l.
+func menu(l i18n.Locale) []models.BotCommand {
+	cmds := []models.BotCommand{{Command: "inbox", Description: i18n.T(l, i18n.CmdInbox)}}
+	for _, c := range browseCommands {
+		cmds = append(cmds, models.BotCommand{Command: strings.TrimPrefix(c.command, "/"), Description: i18n.T(l, viewTitles[c.view])})
+	}
+	return append(cmds, models.BotCommand{Command: "cancel", Description: i18n.T(l, i18n.CmdCancel)})
 }
 
 // Run polls for updates until ctx is cancelled.
@@ -65,23 +90,25 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 		resp Response
 		err  error
 	)
-	switch command(msg.Text, b.usernames) {
-	case "/start":
+	cmd := command(msg.Text, b.usernames)
+	v, browse := browseView(cmd)
+	switch {
+	case cmd == "/start":
 		resp, err = b.handlers.Start(ctx, userID)
-	case "/inbox":
+	case cmd == "/inbox":
 		resp, err = b.handlers.Inbox(ctx, userID)
-	case "/cancel":
+	case cmd == "/cancel":
 		resp, err = b.handlers.Cancel(ctx, userID)
-	default:
-		if msg.Text != "" {
-			replyTo := 0
-			if msg.ReplyToMessage != nil {
-				replyTo = msg.ReplyToMessage.ID
-			}
-			resp, err = b.handlers.Text(ctx, userID, msg.Text, replyTo)
-		} else {
-			resp, err = b.handlers.Unsupported(ctx, userID)
+	case browse:
+		resp, err = b.handlers.Browse(ctx, userID, v)
+	case msg.Text != "":
+		replyTo := 0
+		if msg.ReplyToMessage != nil {
+			replyTo = msg.ReplyToMessage.ID
 		}
+		resp, err = b.handlers.Text(ctx, userID, msg.Text, replyTo)
+	default:
+		resp, err = b.handlers.Unsupported(ctx, userID)
 	}
 	b.respond(ctx, userID, 0, resp, err)
 }

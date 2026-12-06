@@ -1,0 +1,139 @@
+package gtd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// ErrNotOpen is returned when completing an item that is not an open item
+// of a list that can be completed (already done, deleted, or in another list).
+var ErrNotOpen = errors.New("item is not open")
+
+// Entry is an open item as shown in a list.
+type Entry struct {
+	ID           uuid.UUID
+	Content      string
+	ContextName  string    // next
+	ProjectTitle string    // next: a project's step
+	DueAt        time.Time // calendar
+	DueAllDay    bool      // calendar
+	WaitingFor   string    // waiting
+	WaitingSince time.Time // waiting
+}
+
+// listOrder is how each browsable list is sorted.
+var listOrder = map[List]string{
+	ListNext:     `c.position, c.name, i.created_at, i.id`,
+	ListCalendar: `i.due_at, i.id`,
+	ListWaiting:  `i.created_at, i.id`,
+	ListSomeday:  `i.created_at, i.id`,
+	ListNotes:    `i.created_at, i.id`,
+}
+
+// ListPage returns page (from 0) of the open items in list, size per page,
+// and whether more pages follow. Next actions are grouped by context, the calendar is by date.
+func (s *Service) ListPage(ctx context.Context, userID uuid.UUID, list List, page, size int) ([]Entry, bool, error) {
+	order, ok := listOrder[list]
+	if !ok {
+		return nil, false, fmt.Errorf("list %q cannot be browsed", list)
+	}
+	if page < 0 || size <= 0 {
+		return nil, false, fmt.Errorf("bad page %d of size %d", page, size)
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT i.id, i.content, coalesce(c.name, ''), coalesce(p.title, ''),
+		       i.due_at, i.due_all_day, coalesce(i.waiting_for, ''), i.waiting_since
+		FROM items i
+		LEFT JOIN contexts c ON c.id = i.context_id
+		LEFT JOIN projects p ON p.id = i.project_id
+		WHERE i.user_id = $1 AND i.list = $2 AND i.completed_at IS NULL
+		ORDER BY `+order+`
+		LIMIT $3 OFFSET $4`,
+		userID, list, size+1, page*size, // one extra row tells whether a next page exists
+	)
+	if err != nil {
+		return nil, false, fmt.Errorf("list %s: %w", list, err)
+	}
+	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
+		var (
+			e            Entry
+			due, waiting *time.Time
+		)
+		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.WaitingFor, &waiting)
+		if due != nil {
+			e.DueAt = *due
+		}
+		if waiting != nil {
+			e.WaitingSince = *waiting
+		}
+		return e, err
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("list %s: %w", list, err)
+	}
+	if len(entries) > size {
+		return entries[:size], true, nil
+	}
+	return entries, false, nil
+}
+
+// Complete marks an open next action, waiting-for or calendar item as done.
+// Returns ErrNotOpen if there is no such open item.
+func (s *Service) Complete(ctx context.Context, userID, itemID uuid.UUID) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE items SET completed_at = now(), updated_at = now()
+		WHERE id = $1 AND user_id = $2 AND completed_at IS NULL
+		  AND list IN ('next', 'waiting', 'calendar')`, itemID, userID)
+	if err != nil {
+		return fmt.Errorf("complete item: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotOpen
+	}
+	return nil
+}
+
+// ProjectSummary is an active project with the number of its open next actions.
+type ProjectSummary struct {
+	ID          uuid.UUID
+	Title       string
+	NextActions int
+}
+
+// ActiveProjects returns page (from 0) of the active projects, oldest first,
+// and whether more pages follow.
+func (s *Service) ActiveProjects(ctx context.Context, userID uuid.UUID, page, size int) ([]ProjectSummary, bool, error) {
+	if page < 0 || size <= 0 {
+		return nil, false, fmt.Errorf("bad page %d of size %d", page, size)
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.id, p.title, count(i.id)
+		FROM projects p
+		LEFT JOIN items i ON i.project_id = p.id AND i.list = 'next' AND i.completed_at IS NULL
+		WHERE p.user_id = $1 AND p.status = 'active'
+		GROUP BY p.id
+		ORDER BY p.created_at, p.id
+		LIMIT $2 OFFSET $3`,
+		userID, size+1, page*size,
+	)
+	if err != nil {
+		return nil, false, fmt.Errorf("active projects: %w", err)
+	}
+	projects, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ProjectSummary, error) {
+		var p ProjectSummary
+		err := row.Scan(&p.ID, &p.Title, &p.NextActions)
+		return p, err
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("active projects: %w", err)
+	}
+	if len(projects) > size {
+		return projects[:size], true, nil
+	}
+	return projects, false, nil
+}

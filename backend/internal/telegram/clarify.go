@@ -325,11 +325,14 @@ func alreadySorted(u identity.User, err error) (Response, error) {
 	return Response{Replace: &r}, nil
 }
 
-// shown quotes item content in bot messages, shortened if long.
-func shown(content string) string {
-	r := []rune(content)
-	if len(r) > maxShownContent {
-		return string(r[:maxShownContent]) + "…"
+// shown quotes item content in clarify messages, shortened if long.
+func shown(content string) string { return shorten(content, maxShownContent) }
+
+// shorten cuts s to at most n runes, marking the cut with "…".
+func shorten(s string, n int) string {
+	r := []rune(s)
+	if len(r) > n {
+		return string(r[:n]) + "…"
 	}
-	return content
+	return s
 }
