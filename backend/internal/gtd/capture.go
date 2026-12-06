@@ -14,14 +14,18 @@ import (
 // ErrEmptyContent is returned when there is nothing to capture.
 var ErrEmptyContent = errors.New("content is empty")
 
+// Scheduler delivers reminders; it is woken up when one is added, as it may be the nearest.
+type Scheduler interface{ Wake() }
+
 // Service manages a user's GTD items.
 type Service struct {
-	pool *pgxpool.Pool
+	pool      *pgxpool.Pool
+	scheduler Scheduler
 }
 
-// NewService returns a Service backed by pool.
-func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool}
+// NewService returns a Service backed by pool that wakes scheduler on new reminders.
+func NewService(pool *pgxpool.Pool, scheduler Scheduler) *Service {
+	return &Service{pool: pool, scheduler: scheduler}
 }
 
 // CaptureText puts a text item into the user's Inbox and returns its ID.

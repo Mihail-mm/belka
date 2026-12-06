@@ -12,7 +12,7 @@ import (
 
 func TestAddAndRenameContext(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	ctx := t.Context()
 	user := newUser(t, pool)
 
@@ -53,7 +53,7 @@ func TestAddAndRenameContext(t *testing.T) {
 
 func TestAddContextLimit(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	user := newUser(t, pool)
 	contexts, err := s.Contexts(t.Context(), user)
 	if err != nil {
@@ -71,7 +71,7 @@ func TestAddContextLimit(t *testing.T) {
 
 func TestDeleteContext(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	ctx := t.Context()
 	user := newUser(t, pool)
 	errand, err := s.AddContext(ctx, user, "Errands")
@@ -106,7 +106,7 @@ func TestDeleteContext(t *testing.T) {
 
 func TestLastContextCannotBeDeleted(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	ctx := t.Context()
 	user := newUser(t, pool)
 	contexts, err := s.Contexts(ctx, user)

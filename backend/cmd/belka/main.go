@@ -18,6 +18,7 @@ import (
 	"github.com/Mihail-mm/belka/backend/internal/identity"
 	"github.com/Mihail-mm/belka/backend/internal/ops"
 	"github.com/Mihail-mm/belka/backend/internal/postgres"
+	"github.com/Mihail-mm/belka/backend/internal/scheduler"
 	"github.com/Mihail-mm/belka/backend/internal/telegram"
 )
 
@@ -49,7 +50,8 @@ func run(logger *slog.Logger) error {
 	}
 	logger.Info("migrations applied")
 
-	handlers := telegram.NewHandlers(identity.NewService(pool), gtd.NewService(pool), telegram.NewPGDialogs(pool))
+	sched := scheduler.New(scheduler.NewPGStore(pool), logger)
+	handlers := telegram.NewHandlers(identity.NewService(pool), gtd.NewService(pool, sched), telegram.NewPGDialogs(pool))
 	tgBot, err := telegram.NewBot(ctx, cfg.TelegramToken, handlers, logger)
 	if err != nil {
 		return err
@@ -70,6 +72,11 @@ func run(logger *slog.Logger) error {
 		defer close(botDone)
 		tgBot.Run(ctx)
 	}()
+	schedDone := make(chan struct{})
+	go func() {
+		defer close(schedDone)
+		sched.Run(ctx, tgBot)
+	}()
 
 	opsHandler.SetReady()
 	logger.Info("started", "http_addr", cfg.HTTPAddr)
@@ -81,10 +88,11 @@ func run(logger *slog.Logger) error {
 	case <-ctx.Done():
 	}
 
-	// Stop the bot and wait for it before the deferred pool.Close runs.
+	// Stop the bot and the scheduler and wait for them before the deferred pool.Close runs.
 	logger.Info("shutting down")
 	stop()
 	<-botDone
+	<-schedDone
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {

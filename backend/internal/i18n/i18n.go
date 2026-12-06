@@ -74,6 +74,7 @@ const (
 	WaitingLine  Key = "waiting_line" // format: content, who, since
 	Completed    Key = "completed"    // format: item content
 	NoNextAction Key = "no_next_action"
+	ReminderDue  Key = "reminder_due" // format: date, content
 
 	// Contexts management.
 	ContextsTitle    Key = "contexts_title"
@@ -165,6 +166,7 @@ var catalog = map[Locale]map[Key]string{
 		WaitingLine:      "%s — %s, с %s",
 		Completed:        "✓ Выполнено: «%s»",
 		NoNextAction:     "⚠ — нет следующего действия",
+		ReminderDue:      "⏰ Напоминание: %s — %s",
 		ContextsTitle:    "Контексты",
 		ContextsHint:     "Нажмите на контекст, чтобы переименовать его, или на 🗑, чтобы удалить.",
 		AddContextButton: "＋ Добавить",
@@ -233,6 +235,7 @@ var catalog = map[Locale]map[Key]string{
 		WaitingLine:      "%s — %s, since %s",
 		Completed:        "✓ Done: “%s”",
 		NoNextAction:     "⚠ — no next action",
+		ReminderDue:      "⏰ Reminder: %s — %s",
 		ContextsTitle:    "Contexts",
 		ContextsHint:     "Tap a context to rename it, or 🗑 to delete it.",
 		AddContextButton: "＋ Add",

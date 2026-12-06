@@ -250,7 +250,7 @@ CREATE TABLE tg_dialog_states (
 2. **Capture never waits for STT**: a voice message is inserted with `transcription = 'pending'` and `content = ''`, the user gets an instant reply, transcription runs in the background and updates `content`. On startup, rows with `transcription = 'pending'` are re-queued.
 3. **Rituals are self-rescheduling rows**: when a ritual reminder is sent, the next occurrence is inserted in the same transaction. Changing ritual times in settings replaces the pending row (the partial unique index guarantees there is only one).
 4. **Reminder delivery is at-least-once**: send first, then set `sent_at`. A crash between the two gives a duplicate, never a lost reminder. If Telegram answers "blocked by user", set `users.bot_blocked_at` and skip that user.
-5. **Item reminders**: entering `calendar` creates an `item_due` reminder (at `due_at`, or at `daily_review_time` on the day for all-day items); entering `waiting` with `waiting_expected_at` creates a `waiting_followup`. Leaving the list or completing deletes the pending reminder.
+5. **Item reminders**: entering `calendar` creates an `item_due` reminder (at `due_at`, or at 09:00 of the day in the user's timezone for all-day items — the evening `daily_review_time` would come too late on the day itself); entering `waiting` with `waiting_expected_at` creates a `waiting_followup`. Leaving the list or completing deletes the pending reminder.
 6. **Tenant scoping**: every query has `WHERE user_id = $1`; repository methods take `userID` as the first argument. Integration tests assert that user A cannot read or modify user B's rows.
 
 ## 5. Post-MVP (sketch, not in the first migration)

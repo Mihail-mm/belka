@@ -62,7 +62,7 @@ func (s *Service) Clarify(ctx context.Context, userID, itemID uuid.UUID, d Decis
 	if err := validate(d); err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var content string
 		err := tx.QueryRow(ctx, `
 			SELECT content FROM items
@@ -77,6 +77,35 @@ func (s *Service) Clarify(ctx context.Context, userID, itemID uuid.UUID, d Decis
 		}
 		return apply(ctx, tx, userID, itemID, content, d)
 	})
+	if err != nil {
+		return err
+	}
+	if _, ok := d.(Calendar); ok {
+		s.scheduler.Wake() // after commit: the scheduler must see the new reminder
+	}
+	return nil
+}
+
+// addDueReminder schedules the reminder of a calendar item: at its time, or at
+// 09:00 of its day in the user's timezone for an all-day item.
+func addDueReminder(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID) error {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO reminders (id, user_id, item_id, kind, fire_at)
+		SELECT $1, i.user_id, i.id, 'item_due',
+		       CASE WHEN i.due_all_day
+		            THEN ((i.due_at AT TIME ZONE u.timezone)::date + time '09:00') AT TIME ZONE u.timezone
+		            ELSE i.due_at END
+		FROM items i JOIN users u ON u.id = i.user_id
+		WHERE i.id = $2 AND i.user_id = $3`,
+		id, itemID, userID)
+	if err != nil {
+		return fmt.Errorf("add due reminder: %w", err)
+	}
+	return nil
 }
 
 func validate(d Decision) error {
@@ -139,6 +168,9 @@ func apply(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, content str
 	}
 	if _, err := tx.Exec(ctx, sql, args...); err != nil {
 		return fmt.Errorf("apply %T: %w", d, err)
+	}
+	if _, ok := d.(Calendar); ok {
+		return addDueReminder(ctx, tx, userID, itemID)
 	}
 	return nil
 }

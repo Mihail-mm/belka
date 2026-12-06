@@ -82,20 +82,27 @@ func (s *Service) ListPage(ctx context.Context, userID uuid.UUID, list List, pag
 	return entries, false, nil
 }
 
-// Complete marks an open next action, waiting-for or calendar item as done.
-// Returns ErrNotOpen if there is no such open item.
+// Complete marks an open next action, waiting-for or calendar item as done
+// and cancels its pending reminders. Returns ErrNotOpen if there is no such open item.
 func (s *Service) Complete(ctx context.Context, userID, itemID uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE items SET completed_at = now(), updated_at = now()
-		WHERE id = $1 AND user_id = $2 AND completed_at IS NULL
-		  AND list IN ('next', 'waiting', 'calendar')`, itemID, userID)
-	if err != nil {
-		return fmt.Errorf("complete item: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotOpen
-	}
-	return nil
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE items SET completed_at = now(), updated_at = now()
+			WHERE id = $1 AND user_id = $2 AND completed_at IS NULL
+			  AND list IN ('next', 'waiting', 'calendar')`, itemID, userID)
+		if err != nil {
+			return fmt.Errorf("complete item: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotOpen
+		}
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM reminders WHERE item_id = $1 AND user_id = $2 AND sent_at IS NULL`, itemID, userID,
+		); err != nil {
+			return fmt.Errorf("cancel reminders: %w", err)
+		}
+		return nil
+	})
 }
 
 // ProjectSummary is an active project with the number of its open next actions.

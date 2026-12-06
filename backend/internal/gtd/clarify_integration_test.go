@@ -51,7 +51,7 @@ func firstContext(t *testing.T, s *Service, userID uuid.UUID) uuid.UUID {
 
 func TestOldestInboxSkipsClarifiedAndCompleted(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	ctx := t.Context()
 	user := newUser(t, pool)
 
@@ -81,7 +81,7 @@ func TestOldestInboxSkipsClarifiedAndCompleted(t *testing.T) {
 
 func TestClarifyDecisions(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	ctx := t.Context()
 	user := newUser(t, pool)
 	homeID := firstContext(t, s, user)
@@ -123,7 +123,7 @@ func TestClarifyDecisions(t *testing.T) {
 
 func TestClarifyProjectMakesItemTheFirstStep(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	ctx := t.Context()
 	user := newUser(t, pool)
 	callsID := firstContext(t, s, user)
@@ -155,7 +155,7 @@ func TestClarifyProjectMakesItemTheFirstStep(t *testing.T) {
 
 func TestClarifyTwiceFails(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	user := newUser(t, pool)
 	id := capture(t, s, user, "x")
 
@@ -169,7 +169,7 @@ func TestClarifyTwiceFails(t *testing.T) {
 
 func TestClarifyRejectsOtherUsersItemAndContext(t *testing.T) {
 	pool := postgrestest.Open(t)
-	s := NewService(pool)
+	s := NewService(pool, &wakes{})
 	ctx := t.Context()
 	alice, bob := newUser(t, pool), newUser(t, pool)
 	alicesItem := capture(t, s, alice, "alice's")
