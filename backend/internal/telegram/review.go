@@ -19,8 +19,11 @@ import (
 // Weekly review with /review: a walk through the lists, one step after another.
 // Callback data:
 //
-//	"rv:<step>:<n>"              show the step at its n-th entry (from 0)
-//	"rv:<step>:<n>:<act>:<id>"   act on the n-th entry, then show the step again
+//	"rvs"                                start a review (the weekly nudge's button)
+//	"rv:<since>:<step>:<n>"              show the step at its n-th entry (from 0)
+//	"rv:<since>:<step>:<n>:<act>:<id>"   act on the n-th entry, then show the step again
+//
+// <since> identifies the review: see reviewSession.
 //
 // Steps and their acts: "i" inbox, "c" calendar (n is its page), "w" waiting ("d" received),
 // "p" projects ("a" ask for a next step, "c" complete the project, "x" <context>:
@@ -51,12 +54,36 @@ var reviewTitles = map[reviewStep]i18n.Key{
 	reviewSomeday:  i18n.DestSomeday,
 }
 
+// reviewStartData is the weekly nudge's button: it starts a review.
+const reviewStartData = "rvs"
+
+// reviewSession identifies one review: when the previous review was finished at the
+// moment this one started (zero if there was none), in microseconds, Postgres precision.
+// Every button carries it, so finishing records the review once however often a
+// (stale) button is pressed.
+type reviewSession struct{ since time.Time }
+
+func (s reviewSession) data(step reviewStep, n int, act ...string) string {
+	since := int64(0)
+	if !s.since.IsZero() {
+		since = s.since.UnixMicro()
+	}
+	return reviewPrefix + strings.Join(append([]string{strconv.FormatInt(since, 10), string(step), strconv.Itoa(n)}, act...), ":")
+}
+
+func parseReviewSession(code string) (reviewSession, error) {
+	micros, err := strconv.ParseInt(code, 10, 64)
+	if err != nil || micros < 0 {
+		return reviewSession{}, fmt.Errorf("bad review session %q", code)
+	}
+	if micros == 0 {
+		return reviewSession{}, nil
+	}
+	return reviewSession{since: time.UnixMicro(micros)}, nil
+}
+
 // reviewHorizon is how far ahead the calendar step looks; it pages through the items like /calendar.
 const reviewHorizon = 14 * 24 * time.Hour
-
-func reviewData(step reviewStep, n int, act ...string) string {
-	return reviewPrefix + strings.Join(append([]string{string(step), strconv.Itoa(n)}, act...), ":")
-}
 
 // nextStep returns the step after s.
 func nextStep(s reviewStep) reviewStep {
@@ -72,39 +99,64 @@ func (h *Handlers) Review(ctx context.Context, telegramID int64) (Response, erro
 	if err != nil || !ok {
 		return startFirst(err)
 	}
-	r, err := h.reviewView(ctx, u, reviewInbox, 0, "")
+	r, err := h.startReview(ctx, u)
 	if err != nil {
 		return Response{}, err
 	}
 	return send(r), nil
 }
 
+// startReview opens a new review session at its first step.
+func (h *Handlers) startReview(ctx context.Context, u identity.User) (Reply, error) {
+	last, reviewed, err := h.gtd.LastReview(ctx, u.ID)
+	if err != nil {
+		return Reply{}, err
+	}
+	var s reviewSession
+	if reviewed {
+		s.since = last
+	}
+	return h.reviewView(ctx, u, s, reviewInbox, 0, "")
+}
+
 // review handles the buttons of the weekly review.
 func (h *Handlers) review(ctx context.Context, u identity.User, data string) (Response, error) {
+	if data == reviewStartData {
+		r, err := h.startReview(ctx, u)
+		if err != nil {
+			return Response{}, err
+		}
+		return Response{Replace: &r}, nil
+	}
 	parts := strings.Split(strings.TrimPrefix(data, reviewPrefix), ":")
-	if len(parts) != 2 && len(parts) != 4 {
+	if len(parts) != 3 && len(parts) != 5 {
 		return Response{}, fmt.Errorf("bad review callback %q", data)
 	}
-	step := reviewStep(parts[0])
+	s, err := parseReviewSession(parts[0])
+	if err != nil {
+		return Response{}, err
+	}
+	step := reviewStep(parts[1])
 	if step != reviewFinish && !slices.Contains(reviewSteps, step) {
 		return Response{}, fmt.Errorf("unknown review step in %q", data)
 	}
-	n, err := strconv.Atoi(parts[1])
+	n, err := strconv.Atoi(parts[2])
 	if err != nil || n < 0 {
 		return Response{}, fmt.Errorf("bad review position in %q", data)
 	}
 
 	notice := ""
-	if len(parts) == 4 {
-		id, err := decodeID(parts[3])
+	if len(parts) == 5 {
+		id, err := decodeID(parts[4])
 		if err != nil {
 			return Response{}, err
 		}
-		switch act := parts[2]; {
+		switch act := parts[3]; {
 		case step == reviewWaiting && act == "d":
 			notice, err = h.completeItem(ctx, u, id)
 		case step == reviewProjects && act == "a":
-			if err := h.dialogs.Save(ctx, u.ID, Dialog{Step: stepReviewStep, ProjectID: id, Position: n}); err != nil {
+			d := Dialog{Step: stepReviewStep, ProjectID: id, Position: n, ReviewSince: s.since}
+			if err := h.dialogs.Save(ctx, u.ID, d); err != nil {
 				return Response{}, err
 			}
 			return send(promptFor(u, i18n.AskProjectStep)), nil
@@ -125,7 +177,7 @@ func (h *Handlers) review(ctx context.Context, u identity.User, data string) (Re
 			return Response{}, err
 		}
 	}
-	r, err := h.reviewView(ctx, u, step, n, notice)
+	r, err := h.reviewView(ctx, u, s, step, n, notice)
 	if err != nil {
 		return Response{}, err
 	}
@@ -133,7 +185,7 @@ func (h *Handlers) review(ctx context.Context, u identity.User, data string) (Re
 }
 
 // reviewView renders the step at its n-th entry, with notice (the result of an act) on top.
-func (h *Handlers) reviewView(ctx context.Context, u identity.User, step reviewStep, n int, notice string) (Reply, error) {
+func (h *Handlers) reviewView(ctx context.Context, u identity.User, s reviewSession, step reviewStep, n int, notice string) (Reply, error) {
 	var (
 		r       Reply
 		skipped bool
@@ -141,23 +193,23 @@ func (h *Handlers) reviewView(ctx context.Context, u identity.User, step reviewS
 	)
 	switch step {
 	case reviewInbox:
-		r, err = h.reviewInbox(ctx, u)
+		r, err = h.reviewInbox(ctx, u, s)
 	case reviewCalendar:
-		r, err = h.reviewCalendar(ctx, u, n)
+		r, err = h.reviewCalendar(ctx, u, s, n)
 	case reviewWaiting:
-		r, skipped, err = h.reviewWaiting(ctx, u, n)
+		r, skipped, err = h.reviewWaiting(ctx, u, s, n)
 	case reviewProjects:
-		r, skipped, err = h.reviewProjects(ctx, u, n)
+		r, skipped, err = h.reviewProjects(ctx, u, s, n)
 	case reviewSomeday:
-		r, skipped, err = h.reviewSomeday(ctx, u, n)
+		r, skipped, err = h.reviewSomeday(ctx, u, s, n)
 	case reviewFinish:
-		r, err = h.finishReview(ctx, u)
+		r, err = h.finishReview(ctx, u, s)
 	}
 	if err != nil {
 		return Reply{}, err
 	}
 	if skipped {
-		return h.reviewView(ctx, u, nextStep(step), 0, notice)
+		return h.reviewView(ctx, u, s, nextStep(step), 0, notice)
 	}
 	if step != reviewFinish {
 		header := fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewHeader),
@@ -170,24 +222,20 @@ func (h *Handlers) reviewView(ctx context.Context, u identity.User, step reviewS
 	return r, nil
 }
 
-func (h *Handlers) reviewInbox(ctx context.Context, u identity.User) (Reply, error) {
-	last, reviewed, err := h.gtd.LastReview(ctx, u.ID)
-	if err != nil {
-		return Reply{}, err
-	}
+func (h *Handlers) reviewInbox(ctx context.Context, u identity.User, s reviewSession) (Reply, error) {
 	count, err := h.gtd.Count(ctx, u.ID, gtd.ListInbox)
 	if err != nil {
 		return Reply{}, err
 	}
 	text := i18n.T(u.Locale, i18n.ReviewFirst)
-	if reviewed {
+	if !s.since.IsZero() {
 		loc, err := time.LoadLocation(u.Timezone)
 		if err != nil {
 			return Reply{}, fmt.Errorf("load timezone %q: %w", u.Timezone, err)
 		}
-		text = fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewLast), formatDate(last, false, h.now(), loc))
+		text = fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewLast), formatDate(s.since, false, h.now(), loc))
 	}
-	next := []Button{{Text: i18n.T(u.Locale, i18n.NextButton), Data: reviewData(reviewCalendar, 0)}}
+	next := []Button{{Text: i18n.T(u.Locale, i18n.NextButton), Data: s.data(reviewCalendar, 0)}}
 	if count == 0 {
 		return Reply{Text: text + "\n" + i18n.T(u.Locale, i18n.ReviewInboxEmpty), Keyboard: [][]Button{next}}, nil
 	}
@@ -201,14 +249,14 @@ func (h *Handlers) reviewInbox(ctx context.Context, u identity.User) (Reply, err
 }
 
 // reviewCalendar shows page n of the calendar items up to reviewHorizon ahead, overdue ones first.
-func (h *Handlers) reviewCalendar(ctx context.Context, u identity.User, n int) (Reply, error) {
+func (h *Handlers) reviewCalendar(ctx context.Context, u identity.User, s reviewSession, n int) (Reply, error) {
 	now := h.now()
 	entries, more, err := h.gtd.CalendarUntil(ctx, u.ID, now.Add(reviewHorizon), n, pageSize)
 	if err != nil {
 		return Reply{}, err
 	}
 	if len(entries) == 0 && n > 0 { // the page emptied meanwhile
-		return h.reviewCalendar(ctx, u, n-1)
+		return h.reviewCalendar(ctx, u, s, n-1)
 	}
 	loc, err := time.LoadLocation(u.Timezone)
 	if err != nil {
@@ -225,15 +273,15 @@ func (h *Handlers) reviewCalendar(ctx context.Context, u identity.User, n int) (
 	var keyboard [][]Button
 	var pages []Button
 	if n > 0 {
-		pages = append(pages, Button{Text: "◀", Data: reviewData(reviewCalendar, n-1)})
+		pages = append(pages, Button{Text: "◀", Data: s.data(reviewCalendar, n-1)})
 	}
 	if more {
-		pages = append(pages, Button{Text: "▶", Data: reviewData(reviewCalendar, n+1)})
+		pages = append(pages, Button{Text: "▶", Data: s.data(reviewCalendar, n+1)})
 	}
 	if len(pages) > 0 {
 		keyboard = append(keyboard, pages)
 	}
-	keyboard = append(keyboard, []Button{{Text: i18n.T(u.Locale, i18n.NextButton), Data: reviewData(reviewWaiting, 0)}})
+	keyboard = append(keyboard, []Button{{Text: i18n.T(u.Locale, i18n.NextButton), Data: s.data(reviewWaiting, 0)}})
 	return Reply{Text: text, Keyboard: keyboard}, nil
 }
 
@@ -254,7 +302,7 @@ func position(u identity.User, n, total int) string {
 	return fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewPosition), n+1, total)
 }
 
-func (h *Handlers) reviewWaiting(ctx context.Context, u identity.User, n int) (Reply, bool, error) {
+func (h *Handlers) reviewWaiting(ctx context.Context, u identity.User, s reviewSession, n int) (Reply, bool, error) {
 	e, total, ok, err := h.reviewEntry(ctx, u, gtd.ListWaiting, n)
 	if err != nil || !ok {
 		return Reply{}, true, err
@@ -267,14 +315,14 @@ func (h *Handlers) reviewWaiting(ctx context.Context, u identity.User, n int) (R
 		i18n.T(u.Locale, i18n.ReviewWaiting)
 	return Reply{Text: text, Keyboard: [][]Button{
 		{
-			{Text: i18n.T(u.Locale, i18n.ReceivedButton), Data: reviewData(reviewWaiting, n, "d", encodeID(e.ID))},
-			{Text: i18n.T(u.Locale, i18n.KeepWaitingButton), Data: reviewData(reviewWaiting, n+1)},
+			{Text: i18n.T(u.Locale, i18n.ReceivedButton), Data: s.data(reviewWaiting, n, "d", encodeID(e.ID))},
+			{Text: i18n.T(u.Locale, i18n.KeepWaitingButton), Data: s.data(reviewWaiting, n+1)},
 		},
-		{{Text: i18n.T(u.Locale, i18n.SkipStepButton), Data: reviewData(reviewProjects, 0)}},
+		{{Text: i18n.T(u.Locale, i18n.SkipStepButton), Data: s.data(reviewProjects, 0)}},
 	}}, false, nil
 }
 
-func (h *Handlers) reviewProjects(ctx context.Context, u identity.User, n int) (Reply, bool, error) {
+func (h *Handlers) reviewProjects(ctx context.Context, u identity.User, s reviewSession, n int) (Reply, bool, error) {
 	total, err := h.gtd.ActiveProjectCount(ctx, u.ID)
 	if err != nil || n >= total {
 		return Reply{}, true, err
@@ -288,21 +336,21 @@ func (h *Handlers) reviewProjects(ctx context.Context, u identity.User, n int) (
 	var keyboard [][]Button
 	if p.NextActions == 0 {
 		text += i18n.T(u.Locale, i18n.ReviewStuck)
-		keyboard = append(keyboard, []Button{{Text: i18n.T(u.Locale, i18n.AddStepButton), Data: reviewData(reviewProjects, n, "a", encodeID(p.ID))}})
+		keyboard = append(keyboard, []Button{{Text: i18n.T(u.Locale, i18n.AddStepButton), Data: s.data(reviewProjects, n, "a", encodeID(p.ID))}})
 	} else {
 		text += fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewSteps), p.NextActions)
 	}
 	keyboard = append(keyboard,
 		[]Button{
-			{Text: i18n.T(u.Locale, i18n.ProjectDoneButton), Data: reviewData(reviewProjects, n, "c", encodeID(p.ID))},
-			{Text: i18n.T(u.Locale, i18n.NextButton), Data: reviewData(reviewProjects, n+1)},
+			{Text: i18n.T(u.Locale, i18n.ProjectDoneButton), Data: s.data(reviewProjects, n, "c", encodeID(p.ID))},
+			{Text: i18n.T(u.Locale, i18n.NextButton), Data: s.data(reviewProjects, n+1)},
 		},
-		[]Button{{Text: i18n.T(u.Locale, i18n.SkipStepButton), Data: reviewData(reviewSomeday, 0)}},
+		[]Button{{Text: i18n.T(u.Locale, i18n.SkipStepButton), Data: s.data(reviewSomeday, 0)}},
 	)
 	return Reply{Text: text, Keyboard: keyboard}, false, nil
 }
 
-func (h *Handlers) reviewSomeday(ctx context.Context, u identity.User, n int) (Reply, bool, error) {
+func (h *Handlers) reviewSomeday(ctx context.Context, u identity.User, s reviewSession, n int) (Reply, bool, error) {
 	e, total, ok, err := h.reviewEntry(ctx, u, gtd.ListSomeday, n)
 	if err != nil || !ok {
 		return Reply{}, true, err
@@ -310,17 +358,17 @@ func (h *Handlers) reviewSomeday(ctx context.Context, u identity.User, n int) (R
 	text := position(u, n, total) + " " + shorten(e.Content, maxListedContent) + "\n\n" + i18n.T(u.Locale, i18n.ReviewSomeday)
 	return Reply{Text: text, Keyboard: [][]Button{
 		{
-			{Text: i18n.T(u.Locale, i18n.StartButton), Data: reviewData(reviewSomeday, n, "a", encodeID(e.ID))},
-			{Text: i18n.T(u.Locale, i18n.TrashButton), Data: reviewData(reviewSomeday, n, "t", encodeID(e.ID))},
-			{Text: i18n.T(u.Locale, i18n.KeepButton), Data: reviewData(reviewSomeday, n+1)},
+			{Text: i18n.T(u.Locale, i18n.StartButton), Data: s.data(reviewSomeday, n, "a", encodeID(e.ID))},
+			{Text: i18n.T(u.Locale, i18n.TrashButton), Data: s.data(reviewSomeday, n, "t", encodeID(e.ID))},
+			{Text: i18n.T(u.Locale, i18n.KeepButton), Data: s.data(reviewSomeday, n+1)},
 		},
-		{{Text: i18n.T(u.Locale, i18n.SkipStepButton), Data: reviewData(reviewFinish, 0)}},
+		{{Text: i18n.T(u.Locale, i18n.SkipStepButton), Data: s.data(reviewFinish, 0)}},
 	}}, false, nil
 }
 
-// finishReview records the review and says what is left in the Inbox.
-func (h *Handlers) finishReview(ctx context.Context, u identity.User) (Reply, error) {
-	if err := h.gtd.CompleteReview(ctx, u.ID); err != nil {
+// finishReview records the review (once per session) and says what is left in the Inbox.
+func (h *Handlers) finishReview(ctx context.Context, u identity.User, s reviewSession) (Reply, error) {
+	if err := h.gtd.CompleteReview(ctx, u.ID, s.since); err != nil {
 		return Reply{}, err
 	}
 	count, err := h.gtd.Count(ctx, u.ID, gtd.ListInbox)
@@ -379,7 +427,7 @@ func (h *Handlers) answerProjectStep(ctx context.Context, u identity.User, d Dia
 	}
 	rows := make([][]Button, 0, len(contexts))
 	for _, c := range contexts {
-		rows = append(rows, []Button{{Text: c.Name, Data: reviewData(reviewProjects, d.Position, "x", encodeID(c.ID))}})
+		rows = append(rows, []Button{{Text: c.Name, Data: reviewSession{since: d.ReviewSince}.data(reviewProjects, d.Position, "x", encodeID(c.ID))}})
 	}
 	return send(Reply{Text: i18n.T(u.Locale, i18n.AskContext), Keyboard: rows}), nil
 }
@@ -404,7 +452,7 @@ func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, contextI
 		return Response{}, err
 	}
 	notice := fmt.Sprintf(i18n.T(u.Locale, i18n.StepAdded), shorten(d.Action, maxListedContent))
-	r, err := h.reviewView(ctx, u, reviewProjects, d.Position, notice)
+	r, err := h.reviewView(ctx, u, reviewSession{since: d.ReviewSince}, reviewProjects, d.Position, notice)
 	if err != nil {
 		return Response{}, err
 	}

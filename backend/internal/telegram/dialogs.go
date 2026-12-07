@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -45,10 +46,12 @@ type Dialog struct {
 	Outcome   string    `json:"outcome,omitempty"`
 	Plan      string    `json:"plan,omitempty"`
 	FirstStep string    `json:"first_step,omitempty"`
-	// Weekly review: the project getting a next step, its position in the review, the step.
-	ProjectID uuid.UUID `json:"project_id"`
-	Position  int       `json:"position,omitempty"`
-	Action    string    `json:"action,omitempty"`
+	// Weekly review: the project getting a next step, its position in the review, the step,
+	// and the review session (reviewSession.since).
+	ProjectID   uuid.UUID `json:"project_id"`
+	Position    int       `json:"position,omitempty"`
+	Action      string    `json:"action,omitempty"`
+	ReviewSince time.Time `json:"review_since,omitzero"`
 }
 
 // PGDialogs stores dialogs in the tg_dialog_states table.

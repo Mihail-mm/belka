@@ -288,8 +288,12 @@ func (f *fakeGTD) ReconsiderSomeday(_ context.Context, _ uuid.UUID, id uuid.UUID
 	return nil
 }
 
-func (f *fakeGTD) CompleteReview(context.Context, uuid.UUID) error {
-	f.reviews = append(f.reviews, time.Now())
+// CompleteReview records a review unless one was recorded after since.
+func (f *fakeGTD) CompleteReview(_ context.Context, _ uuid.UUID, since time.Time) error {
+	if len(f.reviews) > 0 && f.reviews[len(f.reviews)-1].After(since) {
+		return nil
+	}
+	f.reviews = append(f.reviews, time.Now().Truncate(time.Microsecond))
 	return nil
 }
 

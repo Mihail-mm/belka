@@ -137,18 +137,43 @@ func TestReconsiderSomeday(t *testing.T) {
 	}
 }
 
-func TestReviews(t *testing.T) {
+func TestReviewsAreRecordedOncePerSession(t *testing.T) {
 	pool := postgrestest.Open(t)
 	s := NewService(pool, &wakes{})
 	user := newUser(t, pool)
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM reviews WHERE user_id = $1`, user).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
 	if _, ok, err := s.LastReview(t.Context(), user); err != nil || ok {
 		t.Fatalf("LastReview before any = %v, %v; want none", ok, err)
 	}
-	if err := s.CompleteReview(t.Context(), user); err != nil {
-		t.Fatal(err)
+
+	// The first review: no review before it.
+	for range 2 { // the second call is a repeated press
+		if err := s.CompleteReview(t.Context(), user, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	at, ok, err := s.LastReview(t.Context(), user)
-	if err != nil || !ok || time.Since(at) > time.Minute {
-		t.Fatalf("LastReview = %v, %v, %v; want just now", at, ok, err)
+	first, ok, err := s.LastReview(t.Context(), user)
+	if err != nil || !ok || time.Since(first) > time.Minute || count() != 1 {
+		t.Fatalf("after the first review: last %v, %v, %v; %d rows, want 1 just now", first, ok, err, count())
+	}
+
+	// The next review started after the first one.
+	for range 2 {
+		if err := s.CompleteReview(t.Context(), user, first); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("after the second review: %d rows, want 2", n)
+	}
+	if second, _, err := s.LastReview(t.Context(), user); err != nil || !second.After(first) {
+		t.Fatalf("LastReview = %v, %v; want after %v", second, err, first)
 	}
 }

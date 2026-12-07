@@ -201,3 +201,29 @@ func hasButton(r Reply, label string) bool {
 	}
 	return false
 }
+
+// Pressing the last act again (a stale message, a double tap) does not record a second review.
+func TestStaleButtonDoesNotRecordTheReviewTwice(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	x.gtd.put(gtd.ListSomeday, "kite", gtd.Entry{})
+	r := last(x.reviewCmd())
+	for range 2 {
+		r = *x.press(r, en(i18n.NextButton)).Replace
+	}
+	wantText(t, r, "(1 of 1) kite")
+
+	wantText(t, *x.press(r, en(i18n.TrashButton)).Replace, en(i18n.ReviewDone))
+	x.press(r, en(i18n.TrashButton)) // the same message again
+	if len(x.gtd.reviews) != 1 {
+		t.Fatalf("reviews recorded: %d, want 1", len(x.gtd.reviews))
+	}
+
+	// The next review is a new session and is recorded.
+	next := last(x.reviewCmd())
+	wantText(t, next, "Last review:")
+	x.press(*x.press(next, en(i18n.NextButton)).Replace, en(i18n.NextButton)) // nothing left: finished
+	if len(x.gtd.reviews) != 2 {
+		t.Fatalf("reviews recorded after a new review: %d, want 2", len(x.gtd.reviews))
+	}
+}
