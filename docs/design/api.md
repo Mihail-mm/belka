@@ -165,7 +165,7 @@ Any other text or voice message = **capture to Inbox**. This is the default, so 
 |---------|---------|
 | `lang:ru` | choose language (registration) |
 | `q:<question>:<y\|n>:<item>` | clarify: answer a yes/no question about the item. Questions: `a` actionable, `u` useful later, `m` mine, `n` now, `d` fixed date, `s` single step, `t` under 2 minutes, `x` done now |
-| `cx:<context>:<item>` | clarify: choose the context of a next action (or of a project's first step) |
+| `cx:<context>:<item>` | clarify: choose the context of a next action (or of a project's first step); a context deleted meanwhile asks for the context again, keeping the project's answers |
 | `pg:<view>:<page>` | page of a list (offset pages of 10; a keyset cursor does not fit in 64 bytes). Views: `n` next, `w` waiting, `c` calendar, `s` someday, `o` notes, `p` projects |
 | `dn:<view>:<page>:<item>` | complete an item of `n`, `w` or `c`, then show the same page again |
 | `ro:<item>` | reopen item (planned) |
