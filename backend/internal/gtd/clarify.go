@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ErrNotInInbox is returned when clarifying an item that is no longer an open Inbox item
@@ -57,7 +58,8 @@ func (Calendar) isDecision() {}
 func (Project) isDecision()  {}
 
 // Clarify applies a decision to an open Inbox item in one transaction.
-// Returns ErrNotInInbox if the item has already been clarified.
+// Returns ErrNotInInbox if the item has already been clarified, ErrContextNotFound
+// if the chosen context is not the user's (deleted meanwhile); then nothing changes.
 func (s *Service) Clarify(ctx context.Context, userID, itemID uuid.UUID, d Decision) error {
 	if err := validate(d); err != nil {
 		return err
@@ -167,6 +169,10 @@ func apply(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, content str
 		return fmt.Errorf("unknown decision %T", d)
 	}
 	if _, err := tx.Exec(ctx, sql, args...); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation: the context was deleted
+			return ErrContextNotFound
+		}
 		return fmt.Errorf("apply %T: %w", d, err)
 	}
 	if _, ok := d.(Calendar); ok {

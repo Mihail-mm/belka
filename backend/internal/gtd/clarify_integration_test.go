@@ -178,7 +178,42 @@ func TestClarifyRejectsOtherUsersItemAndContext(t *testing.T) {
 	if err := s.Clarify(ctx, bob, alicesItem, Trash{}); !errors.Is(err, ErrNotInInbox) {
 		t.Fatalf("bob clarifies alice's item: got %v, want ErrNotInInbox", err)
 	}
-	if err := s.Clarify(ctx, alice, alicesItem, Next{ContextID: bobsContext}); err == nil {
-		t.Fatal("alice used bob's context: want a foreign key error")
+	if err := s.Clarify(ctx, alice, alicesItem, Next{ContextID: bobsContext}); !errors.Is(err, ErrContextNotFound) {
+		t.Fatalf("alice used bob's context: got %v, want ErrContextNotFound", err)
+	}
+}
+
+// A context deleted after it was offered: nothing changes, so the user can choose again.
+func TestClarifyToDeletedContext(t *testing.T) {
+	pool := postgrestest.Open(t)
+	s := NewService(pool, &wakes{})
+	ctx := t.Context()
+	user := newUser(t, pool)
+	garden, err := s.AddContext(ctx, user, "Garden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteContext(ctx, user, garden.ID); err != nil {
+		t.Fatal(err)
+	}
+	id := capture(t, s, user, "dig the beds")
+
+	for _, d := range []Decision{
+		Next{ContextID: garden.ID},
+		Project{Outcome: "garden planted", FirstStep: "dig the beds", FirstContextID: garden.ID},
+	} {
+		if err := s.Clarify(ctx, user, id, d); !errors.Is(err, ErrContextNotFound) {
+			t.Errorf("%T: got %v, want ErrContextNotFound", d, err)
+		}
+	}
+	if it, err := s.OldestInbox(ctx, user); err != nil || it.ID != id {
+		t.Fatalf("inbox = %+v, %v; want the item still there", it, err)
+	}
+	var projects int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM projects WHERE user_id = $1`, user).Scan(&projects); err != nil {
+		t.Fatal(err)
+	}
+	if projects != 0 {
+		t.Fatalf("projects = %d, want 0: the failed clarify must not leave one", projects)
 	}
 }

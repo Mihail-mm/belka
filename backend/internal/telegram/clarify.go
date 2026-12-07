@@ -143,6 +143,7 @@ func (h *Handlers) answerQuestion(ctx context.Context, u identity.User, data str
 }
 
 // chooseContext finishes a next action, or a project when the dialog is collecting one.
+// A context deleted meanwhile asks for the context again, keeping the project's answers.
 func (h *Handlers) chooseContext(ctx context.Context, u identity.User, data string) (Response, error) {
 	contextCode, itemCode, ok := strings.Cut(strings.TrimPrefix(data, contextPrefix), ":")
 	if !ok {
@@ -161,19 +162,34 @@ func (h *Handlers) chooseContext(ctx context.Context, u identity.User, data stri
 	if err != nil {
 		return Response{}, err
 	}
+	item, open, err := h.openInboxItem(ctx, u, itemID)
+	if err != nil {
+		return Response{}, err
+	}
+	if !open {
+		return alreadySorted(u, h.dialogs.Clear(ctx, u.ID))
+	}
+
+	decision, dest := gtd.Decision(gtd.Next{ContextID: contextID}), i18n.DestNext
+	if d.Step == stepProjectContext && d.ItemID == itemID {
+		decision = gtd.Project{Outcome: d.Outcome, Plan: d.Plan, FirstStep: d.FirstStep, FirstContextID: contextID}
+		dest = i18n.DestProject
+	}
+	resp, err := h.decide(ctx, u, item, decision, dest, true)
+	if errors.Is(err, gtd.ErrContextNotFound) { // deleted meanwhile: choose again, the answers so far are kept
+		r, err := h.contextChoice(ctx, u, item)
+		if err != nil {
+			return Response{}, err
+		}
+		return Response{Replace: &r}, nil
+	}
+	if err != nil {
+		return Response{}, err
+	}
 	if err := h.dialogs.Clear(ctx, u.ID); err != nil {
 		return Response{}, err
 	}
-	item, open, err := h.openInboxItem(ctx, u, itemID)
-	if err != nil || !open {
-		return alreadySorted(u, err)
-	}
-
-	if d.Step == stepProjectContext && d.ItemID == itemID {
-		project := gtd.Project{Outcome: d.Outcome, Plan: d.Plan, FirstStep: d.FirstStep, FirstContextID: contextID}
-		return h.decide(ctx, u, item, project, i18n.DestProject, true)
-	}
-	return h.decide(ctx, u, item, gtd.Next{ContextID: contextID}, i18n.DestNext, true)
+	return resp, nil
 }
 
 // expectInput asks for a free-text answer about item and remembers what is expected.

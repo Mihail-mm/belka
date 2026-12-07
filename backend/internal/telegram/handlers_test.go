@@ -364,6 +364,16 @@ func (f *fakeGTD) Clarify(_ context.Context, _ uuid.UUID, id uuid.UUID, d gtd.De
 	if !ok || it.List != gtd.ListInbox || it.Done {
 		return gtd.ErrNotInInbox
 	}
+	contextID := uuid.Nil
+	switch d := d.(type) {
+	case gtd.Next:
+		contextID = d.ContextID
+	case gtd.Project:
+		contextID = d.FirstContextID
+	}
+	if contextID != uuid.Nil && !slices.ContainsFunc(f.contexts, func(c gtd.Context) bool { return c.ID == contextID }) {
+		return gtd.ErrContextNotFound
+	}
 	f.decisions[id] = d
 	if _, done := d.(gtd.DoneNow); done {
 		it.Done = true
@@ -721,6 +731,79 @@ func TestClarifyProject(t *testing.T) {
 	want := gtd.Project{Outcome: "new kitchen installed", Plan: "", FirstStep: "call the designer", FirstContextID: x.gtd.contexts[1].ID}
 	if got := x.gtd.decisions[id]; got != want {
 		t.Fatalf("decision = %#v, want %#v", got, want)
+	}
+}
+
+// A context deleted before its button is pressed: the contexts are asked again,
+// and the answers so far are kept.
+func TestClarifyContextDeletedMeanwhile(t *testing.T) {
+	tests := []struct {
+		name string
+		ask  func(x *harness) Reply // walks to the context question
+		want func(g *fakeGTD) gtd.Decision
+	}{
+		{
+			"next action",
+			func(x *harness) Reply {
+				r := x.inbox()
+				for _, label := range []string{"Yes", "Yes", "Yes", "Yes", "No"} { // actionable, mine, now, single step, over 2 minutes
+					r = x.press(last(r), label)
+				}
+				return last(r)
+			},
+			func(g *fakeGTD) gtd.Decision { return gtd.Next{ContextID: g.contexts[1].ID} },
+		},
+		{
+			"project",
+			func(x *harness) Reply {
+				r := x.inbox()
+				for _, label := range []string{"Yes", "Yes", "Yes", "No"} { // actionable, mine, now, not single step
+					r = x.press(last(r), label)
+				}
+				x.answer("new kitchen installed")
+				x.answer(i18n.SkipAnswer)
+				return last(x.answer("call the designer"))
+			},
+			func(g *fakeGTD) gtd.Decision {
+				return gtd.Project{Outcome: "new kitchen installed", FirstStep: "call the designer", FirstContextID: g.contexts[1].ID}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			x := newHarness(t)
+			u := x.registered()
+			id := x.capture(u, "renovate the kitchen")
+			choice := tt.ask(x)
+			wantText(t, choice, i18n.T(i18n.EN, i18n.AskContext))
+			if err := x.gtd.DeleteContext(t.Context(), u.ID, x.gtd.contexts[1].ID); err != nil { // Calls
+				t.Fatal(err)
+			}
+
+			again := x.press(choice, "Calls")
+			if again.Replace == nil {
+				t.Fatalf("after the context was deleted: %+v, want the contexts again", again)
+			}
+			var labels []string
+			for _, row := range again.Replace.Keyboard {
+				for _, b := range row {
+					labels = append(labels, b.Text)
+				}
+			}
+			if !slices.Equal(labels, []string{"Home", "Work"}) {
+				t.Fatalf("contexts asked again: %v, want [Home Work]", labels)
+			}
+			wantText(t, *again.Replace, i18n.T(i18n.EN, i18n.AskContext))
+			if _, decided := x.gtd.decisions[id]; decided {
+				t.Fatal("decided with a deleted context")
+			}
+
+			x.press(*again.Replace, "Work")
+			want := tt.want(x.gtd) // contexts[1] is Work now
+			if got := x.gtd.decisions[id]; !reflect.DeepEqual(got, want) {
+				t.Fatalf("decision = %#v, want %#v", got, want)
+			}
+		})
 	}
 }
 
