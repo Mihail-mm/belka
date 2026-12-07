@@ -125,11 +125,43 @@ const (
 	ProcessButton    Key = "process_button"
 	WeeklyNudge      Key = "weekly_nudge"
 
+	// Weekly review.
+	CmdReview          Key = "cmd_review"
+	ReviewHeader       Key = "review_header"   // format: step number, number of steps, step title
+	ReviewPosition     Key = "review_position" // format: entry number, number of entries
+	ReviewLast         Key = "review_last"     // format: date
+	ReviewFirst        Key = "review_first"
+	ReviewInbox        Key = "review_inbox" // format: number of items
+	ReviewInboxEmpty   Key = "review_inbox_empty"
+	ReviewCalendar     Key = "review_calendar"
+	ReviewCalendarNone Key = "review_calendar_none"
+	ReviewWaiting      Key = "review_waiting"
+	ReviewSteps        Key = "review_steps" // format: number of next actions
+	ReviewStuck        Key = "review_stuck"
+	ReviewSomeday      Key = "review_someday"
+	ReviewDone         Key = "review_done"
+	ReviewDoneInbox    Key = "review_done_inbox" // format: number of items
+	AskProjectStep     Key = "ask_project_step"
+	StepAdded          Key = "step_added" // format: step
+	ProjectDone        Key = "project_done"
+	ProjectHasOpen     Key = "project_has_open"
+	StartReviewButton  Key = "start_review_button"
+	NextButton         Key = "next_button"
+	SkipStepButton     Key = "skip_step_button"
+	ReceivedButton     Key = "received_button"
+	KeepWaitingButton  Key = "keep_waiting_button"
+	AddStepButton      Key = "add_step_button"
+	ProjectDoneButton  Key = "project_done_button"
+	StartButton        Key = "start_button"
+	TrashButton        Key = "trash_button"
+	KeepButton         Key = "keep_button"
+
 	// Command menu; list commands use the Dest* names.
 	CmdInbox  Key = "cmd_inbox"
 	CmdCancel Key = "cmd_cancel"
 
 	// Destinations shown in Moved, also list titles.
+	DestInbox    Key = "dest_inbox"
 	DestTrash    Key = "dest_trash"
 	DestNotes    Key = "dest_notes"
 	DestSomeday  Key = "dest_someday"
@@ -255,9 +287,39 @@ var catalog = map[Locale]map[Key]string{
 		DailyNudgeEmpty:     "🧹 Входящие пусты — отлично! Если что-то крутится в голове, напишите мне.",
 		ProcessButton:       "Разобрать",
 		WeeklyNudge:         "🔍 Пора сделать еженедельный обзор.",
+		CmdReview:           "Еженедельный обзор",
+		ReviewHeader:        "🔍 Обзор · шаг %d из %d · %s",
+		ReviewPosition:      "(%d из %d)",
+		ReviewLast:          "Прошлый обзор: %s.",
+		ReviewFirst:         "Это ваш первый обзор.",
+		ReviewInbox:         "Во входящих: %d. Разберите их, чтобы в голове ничего не висело.",
+		ReviewInboxEmpty:    "Входящие пусты ✓",
+		ReviewCalendar:      "Ближайшие две недели и просроченное. Нужно к чему-то подготовиться?",
+		ReviewCalendarNone:  "В ближайшие две недели ничего нет.",
+		ReviewWaiting:       "Ответ получен или пора напомнить?",
+		ReviewSteps:         "Следующих действий: %d.",
+		ReviewStuck:         "⚠ Нет следующего действия — проект стоит на месте.",
+		ReviewSomeday:       "Пора взяться?",
+		ReviewDone:          "✓ Обзор завершён. Хорошей недели!",
+		ReviewDoneInbox:     "Во входящих осталось: %d — разберите их: /inbox",
+		AskProjectStep:      "Какой следующий шаг в этом проекте? Одно конкретное действие.",
+		StepAdded:           "✓ Шаг добавлен: «%s»",
+		ProjectDone:         "✓ Проект завершён",
+		ProjectHasOpen:      "У проекта есть незавершённые шаги — сначала выполните их.",
+		StartReviewButton:   "Начать обзор",
+		NextButton:          "Дальше →",
+		SkipStepButton:      "Пропустить шаг ⇥",
+		ReceivedButton:      "✓ Получено",
+		KeepWaitingButton:   "Ждать дальше →",
+		AddStepButton:       "➕ Следующий шаг",
+		ProjectDoneButton:   "✓ Проект завершён",
+		StartButton:         "▶ В работу",
+		TrashButton:         "🗑 Удалить",
+		KeepButton:          "Оставить →",
 		CmdInbox:            "Разобрать входящие",
 		CmdCancel:           "Остановить разбор",
 
+		DestInbox:    "Входящие",
 		DestTrash:    "Корзина",
 		DestNotes:    "Заметки",
 		DestSomeday:  "Когда-нибудь",
@@ -353,9 +415,39 @@ var catalog = map[Locale]map[Key]string{
 		DailyNudgeEmpty:     "🧹 Your inbox is empty — well done! If something is on your mind, write it to me.",
 		ProcessButton:       "Process",
 		WeeklyNudge:         "🔍 Time for your weekly review.",
+		CmdReview:           "Weekly review",
+		ReviewHeader:        "🔍 Review · step %d of %d · %s",
+		ReviewPosition:      "(%d of %d)",
+		ReviewLast:          "Last review: %s.",
+		ReviewFirst:         "This is your first review.",
+		ReviewInbox:         "Items in the inbox: %d. Process them so nothing stays on your mind.",
+		ReviewInboxEmpty:    "The inbox is empty ✓",
+		ReviewCalendar:      "The next two weeks and anything overdue. Anything to prepare for?",
+		ReviewCalendarNone:  "Nothing in the next two weeks.",
+		ReviewWaiting:       "Received, or time to follow up?",
+		ReviewSteps:         "Next actions: %d.",
+		ReviewStuck:         "⚠ No next action — the project is stuck.",
+		ReviewSomeday:       "Time to start it?",
+		ReviewDone:          "✓ Review done. Have a good week!",
+		ReviewDoneInbox:     "Still in the inbox: %d — process them: /inbox",
+		AskProjectStep:      "What is the next step of this project? One concrete action.",
+		StepAdded:           "✓ Step added: “%s”",
+		ProjectDone:         "✓ Project done",
+		ProjectHasOpen:      "The project has open steps — complete them first.",
+		StartReviewButton:   "Start review",
+		NextButton:          "Next →",
+		SkipStepButton:      "Skip step ⇥",
+		ReceivedButton:      "✓ Received",
+		KeepWaitingButton:   "Keep waiting →",
+		AddStepButton:       "➕ Next step",
+		ProjectDoneButton:   "✓ Project done",
+		StartButton:         "▶ Start",
+		TrashButton:         "🗑 Delete",
+		KeepButton:          "Keep →",
 		CmdInbox:            "Sort the inbox",
 		CmdCancel:           "Stop sorting",
 
+		DestInbox:    "Inbox",
 		DestTrash:    "Trash",
 		DestNotes:    "Notes",
 		DestSomeday:  "Someday/Maybe",

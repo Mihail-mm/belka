@@ -166,3 +166,33 @@ func TestActiveProjectsCountNextActions(t *testing.T) {
 		t.Fatalf("after the step is done: next actions = %d, want 0", projects[0].NextActions)
 	}
 }
+
+// CalendarUntil returns open items due by the moment, overdue ones included, by date, in pages.
+func TestCalendarUntil(t *testing.T) {
+	pool := postgrestest.Open(t)
+	s := NewService(pool, &wakes{})
+	user := newUser(t, pool)
+	now := time.Now().Truncate(time.Microsecond) // Postgres precision, so "edge" is exactly until
+	until := now.Add(14 * 24 * time.Hour)
+	clarified(t, s, user, "beyond", Calendar{DueAt: until.Add(time.Minute)})
+	clarified(t, s, user, "edge", Calendar{DueAt: until})
+	clarified(t, s, user, "soon", Calendar{DueAt: now.Add(time.Hour)})
+	clarified(t, s, user, "overdue", Calendar{DueAt: now.Add(-48 * time.Hour)})
+	done := clarified(t, s, user, "done", Calendar{DueAt: now.Add(2 * time.Hour)})
+	if err := s.Complete(t.Context(), user, done); err != nil {
+		t.Fatal(err)
+	}
+	clarified(t, s, newUser(t, pool), "someone else's", Calendar{DueAt: now.Add(time.Hour)})
+
+	first, more, err := s.CalendarUntil(t.Context(), user, until, 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, last, err := s.CalendarUntil(t.Context(), user, until, 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := contents(append(first, second...)); !more || last || !slices.Equal(got, []string{"overdue", "soon", "edge"}) {
+		t.Fatalf("pages = %v (more %v, then %v); want [overdue soon] [edge]", got, more, last)
+	}
+}

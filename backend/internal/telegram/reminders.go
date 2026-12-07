@@ -25,7 +25,10 @@ func notification(r scheduler.Reminder, now time.Time) (Reply, error) {
 	case rituals.KindDaily:
 		return dailyNudge(r), nil
 	case rituals.KindWeekly:
-		return Reply{Text: i18n.T(r.Locale, i18n.WeeklyNudge)}, nil
+		return Reply{
+			Text:     i18n.T(r.Locale, i18n.WeeklyNudge),
+			Keyboard: [][]Button{{{Text: i18n.T(r.Locale, i18n.StartReviewButton), Data: reviewStartData}}},
+		}, nil
 	default:
 		return Reply{}, fmt.Errorf("unknown reminder kind %q", r.Kind)
 	}

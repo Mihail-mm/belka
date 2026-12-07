@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -156,14 +157,14 @@ func TestBrowseProjectsMarksProjectsWithoutNextAction(t *testing.T) {
 func TestMenuCoversEveryCommand(t *testing.T) {
 	for _, l := range i18n.Locales {
 		cmds := menu(l)
-		if len(cmds) != len(browseCommands)+4 { // + /inbox, /contexts, /settings, /cancel
+		if len(cmds) != len(browseCommands)+5 { // + /inbox, /review, /contexts, /settings, /cancel
 			t.Fatalf("%s menu has %d commands", l, len(cmds))
 		}
 		for _, c := range cmds {
 			if c.Description == "" || strings.ToLower(c.Command) != c.Command || len(c.Command) > 32 {
 				t.Fatalf("%s: bad menu command %+v", l, c)
 			}
-			if c.Command != "inbox" && c.Command != "contexts" && c.Command != "settings" && c.Command != "cancel" {
+			if !slices.Contains([]string{"inbox", "review", "contexts", "settings", "cancel"}, c.Command) {
 				if _, ok := browseView("/" + c.Command); !ok {
 					t.Fatalf("menu command /%s is not handled", c.Command)
 				}
