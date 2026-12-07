@@ -3,6 +3,7 @@ package telegram
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,4 +159,45 @@ func TestWeeklyNudgeStartsTheReview(t *testing.T) {
 	wantText(t, msg, en(i18n.WeeklyNudge))
 	r := x.press(msg, en(i18n.StartReviewButton))
 	wantText(t, *r.Replace, header(1, i18n.DestInbox))
+}
+
+// The calendar step shows every item up to two weeks ahead, however many there are.
+func TestReviewCalendarShowsEveryItemWithinTwoWeeks(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	now := x.h.now()
+	const inRange = pageSize + 1
+	for i := range inRange {
+		x.gtd.put(gtd.ListCalendar, fmt.Sprintf("event %02d", i+1), gtd.Entry{DueAt: now.Add(time.Duration(i+1) * time.Hour)})
+	}
+	x.gtd.put(gtd.ListCalendar, "far trip", gtd.Entry{DueAt: now.Add(30 * 24 * time.Hour)})
+
+	r := *x.press(last(x.reviewCmd()), en(i18n.NextButton)).Replace
+	shown := r.Text
+	for pages := 1; hasButton(r, "▶"); pages++ {
+		if pages > inRange {
+			t.Fatal("too many pages")
+		}
+		r = *x.press(r, "▶").Replace
+		shown += "\n" + r.Text
+	}
+	for i := range inRange {
+		if want := fmt.Sprintf("event %02d", i+1); !strings.Contains(shown, want) {
+			t.Errorf("%q is not shown in the calendar step:\n%s", want, shown)
+		}
+	}
+	if strings.Contains(shown, "far trip") {
+		t.Error("an item beyond two weeks is shown")
+	}
+}
+
+func hasButton(r Reply, label string) bool {
+	for _, row := range r.Keyboard {
+		for _, b := range row {
+			if b.Text == label {
+				return true
+			}
+		}
+	}
+	return false
 }

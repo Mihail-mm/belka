@@ -38,6 +38,16 @@ var listOrder = map[List]string{
 // ListPage returns page (from 0) of the open items in list, size per page,
 // and whether more pages follow. Next actions are grouped by context, the calendar is by date.
 func (s *Service) ListPage(ctx context.Context, userID uuid.UUID, list List, page, size int) ([]Entry, bool, error) {
+	return s.entryPage(ctx, userID, list, nil, page, size)
+}
+
+// CalendarUntil is ListPage of the calendar items due at or before until, overdue ones included.
+func (s *Service) CalendarUntil(ctx context.Context, userID uuid.UUID, until time.Time, page, size int) ([]Entry, bool, error) {
+	return s.entryPage(ctx, userID, ListCalendar, &until, page, size)
+}
+
+// entryPage is ListPage limited to items due at or before dueBy, if it is not nil.
+func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, dueBy *time.Time, page, size int) ([]Entry, bool, error) {
 	order, ok := listOrder[list]
 	if !ok {
 		return nil, false, fmt.Errorf("list %q cannot be browsed", list)
@@ -52,9 +62,10 @@ func (s *Service) ListPage(ctx context.Context, userID uuid.UUID, list List, pag
 		LEFT JOIN contexts c ON c.id = i.context_id
 		LEFT JOIN projects p ON p.id = i.project_id
 		WHERE i.user_id = $1 AND i.list = $2 AND i.completed_at IS NULL
+		  AND ($5::timestamptz IS NULL OR i.due_at <= $5)
 		ORDER BY `+order+`
 		LIMIT $3 OFFSET $4`,
-		userID, list, size+1, page*size, // one extra row tells whether a next page exists
+		userID, list, size+1, page*size, dueBy, // one extra row tells whether a next page exists
 	)
 	if err != nil {
 		return nil, false, fmt.Errorf("list %s: %w", list, err)

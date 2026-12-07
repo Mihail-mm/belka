@@ -221,6 +221,17 @@ func (f *fakeGTD) DeleteContext(_ context.Context, _ uuid.UUID, id uuid.UUID) er
 	return nil
 }
 
+// CalendarUntil returns open calendar items due by until in creation order (the real one sorts by date).
+func (f *fakeGTD) CalendarUntil(ctx context.Context, userID uuid.UUID, until time.Time, page, size int) ([]gtd.Entry, bool, error) {
+	all, _, err := f.ListPage(ctx, userID, gtd.ListCalendar, 0, len(f.items)+1)
+	if err != nil {
+		return nil, false, err
+	}
+	due := slices.DeleteFunc(all, func(e gtd.Entry) bool { return e.DueAt.After(until) })
+	entries, more := pageOf(due, page, size)
+	return entries, more, nil
+}
+
 func (f *fakeGTD) Count(_ context.Context, _ uuid.UUID, list gtd.List) (int, error) {
 	n := 0
 	for _, it := range f.items {

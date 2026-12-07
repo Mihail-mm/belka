@@ -38,6 +38,7 @@ type GTD interface {
 	AddContext(ctx context.Context, userID uuid.UUID, name string) (gtd.Context, error)
 	RenameContext(ctx context.Context, userID, contextID uuid.UUID, name string) error
 	DeleteContext(ctx context.Context, userID, contextID uuid.UUID) error
+	CalendarUntil(ctx context.Context, userID uuid.UUID, until time.Time, page, size int) ([]gtd.Entry, bool, error)
 	Count(ctx context.Context, userID uuid.UUID, list gtd.List) (int, error)
 	ActiveProjectCount(ctx context.Context, userID uuid.UUID) (int, error)
 	AddProjectStep(ctx context.Context, userID, projectID uuid.UUID, content string, contextID uuid.UUID) error

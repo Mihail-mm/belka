@@ -22,7 +22,7 @@ import (
 //	"rv:<step>:<n>"              show the step at its n-th entry (from 0)
 //	"rv:<step>:<n>:<act>:<id>"   act on the n-th entry, then show the step again
 //
-// Steps and their acts: "i" inbox, "c" calendar, "w" waiting ("d" received),
+// Steps and their acts: "i" inbox, "c" calendar (n is its page), "w" waiting ("d" received),
 // "p" projects ("a" ask for a next step, "c" complete the project, "x" <context>:
 // add the typed step in that context), "s" someday ("a" back to the inbox, "t" trash),
 // "f" finish (records the review). A list step past its last entry moves on to the
@@ -51,7 +51,7 @@ var reviewTitles = map[reviewStep]i18n.Key{
 	reviewSomeday:  i18n.DestSomeday,
 }
 
-// reviewHorizon is how far ahead the calendar step looks.
+// reviewHorizon is how far ahead the calendar step looks; it pages through the items like /calendar.
 const reviewHorizon = 14 * 24 * time.Hour
 
 func reviewData(step reviewStep, n int, act ...string) string {
@@ -143,7 +143,7 @@ func (h *Handlers) reviewView(ctx context.Context, u identity.User, step reviewS
 	case reviewInbox:
 		r, err = h.reviewInbox(ctx, u)
 	case reviewCalendar:
-		r, err = h.reviewCalendar(ctx, u)
+		r, err = h.reviewCalendar(ctx, u, n)
 	case reviewWaiting:
 		r, skipped, err = h.reviewWaiting(ctx, u, n)
 	case reviewProjects:
@@ -200,30 +200,41 @@ func (h *Handlers) reviewInbox(ctx context.Context, u identity.User) (Reply, err
 	}, nil
 }
 
-func (h *Handlers) reviewCalendar(ctx context.Context, u identity.User) (Reply, error) {
-	entries, _, err := h.gtd.ListPage(ctx, u.ID, gtd.ListCalendar, 0, pageSize) // ordered by date
+// reviewCalendar shows page n of the calendar items up to reviewHorizon ahead, overdue ones first.
+func (h *Handlers) reviewCalendar(ctx context.Context, u identity.User, n int) (Reply, error) {
+	now := h.now()
+	entries, more, err := h.gtd.CalendarUntil(ctx, u.ID, now.Add(reviewHorizon), n, pageSize)
 	if err != nil {
 		return Reply{}, err
+	}
+	if len(entries) == 0 && n > 0 { // the page emptied meanwhile
+		return h.reviewCalendar(ctx, u, n-1)
 	}
 	loc, err := time.LoadLocation(u.Timezone)
 	if err != nil {
 		return Reply{}, fmt.Errorf("load timezone %q: %w", u.Timezone, err)
 	}
-	now := h.now()
-	var lines []string
+	lines := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if e.DueAt.After(now.Add(reviewHorizon)) {
-			break
-		}
 		lines = append(lines, entryLine(u, viewCalendar, e, now, loc))
 	}
 	text := i18n.T(u.Locale, i18n.ReviewCalendarNone)
 	if len(lines) > 0 {
 		text = strings.Join(lines, "\n") + "\n\n" + i18n.T(u.Locale, i18n.ReviewCalendar)
 	}
-	return Reply{Text: text, Keyboard: [][]Button{
-		{{Text: i18n.T(u.Locale, i18n.NextButton), Data: reviewData(reviewWaiting, 0)}},
-	}}, nil
+	var keyboard [][]Button
+	var pages []Button
+	if n > 0 {
+		pages = append(pages, Button{Text: "◀", Data: reviewData(reviewCalendar, n-1)})
+	}
+	if more {
+		pages = append(pages, Button{Text: "▶", Data: reviewData(reviewCalendar, n+1)})
+	}
+	if len(pages) > 0 {
+		keyboard = append(keyboard, pages)
+	}
+	keyboard = append(keyboard, []Button{{Text: i18n.T(u.Locale, i18n.NextButton), Data: reviewData(reviewWaiting, 0)}})
+	return Reply{Text: text, Keyboard: keyboard}, nil
 }
 
 // reviewEntry returns the n-th open entry of list and the list's size; ok is false past the end.
