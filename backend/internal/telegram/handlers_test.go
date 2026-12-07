@@ -115,6 +115,7 @@ type fakeGTD struct {
 	// Weekly review: steps added to projects, finished reviews.
 	projectSteps map[uuid.UUID][]string
 	reviews      []time.Time
+	reviewIDs    []uuid.UUID
 }
 
 // put adds an item straight into a list; e carries its list fields.
@@ -288,12 +289,12 @@ func (f *fakeGTD) ReconsiderSomeday(_ context.Context, _ uuid.UUID, id uuid.UUID
 	return nil
 }
 
-// CompleteReview records a review unless one was recorded after since.
-func (f *fakeGTD) CompleteReview(_ context.Context, _ uuid.UUID, since time.Time) error {
-	if len(f.reviews) > 0 && f.reviews[len(f.reviews)-1].After(since) {
-		return nil
+// CompleteReview records the review with reviewID unless it is recorded already.
+func (f *fakeGTD) CompleteReview(_ context.Context, _, reviewID uuid.UUID) error {
+	if !slices.Contains(f.reviewIDs, reviewID) {
+		f.reviewIDs = append(f.reviewIDs, reviewID)
+		f.reviews = append(f.reviews, time.Now())
 	}
-	f.reviews = append(f.reviews, time.Now().Truncate(time.Microsecond))
 	return nil
 }
 

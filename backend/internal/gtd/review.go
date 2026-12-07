@@ -130,30 +130,16 @@ func (s *Service) ReconsiderSomeday(ctx context.Context, userID, itemID uuid.UUI
 	return nil
 }
 
-// CompleteReview records a finished weekly review that started after the review finished
-// at since (zero: there was none). It records nothing if a review was finished after since:
-// that one is this review, finished already (a repeated button press).
-func (s *Service) CompleteReview(ctx context.Context, userID uuid.UUID, since time.Time) error {
-	id, err := uuid.NewV7()
-	if err != nil {
-		return err
+// CompleteReview records the finished weekly review reviewID. Recording the same
+// review again (a repeated button press) changes nothing.
+func (s *Service) CompleteReview(ctx context.Context, userID, reviewID uuid.UUID) error {
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO reviews (id, user_id, kind) VALUES ($1, $2, 'weekly')
+		ON CONFLICT (id) DO NOTHING`, reviewID, userID,
+	); err != nil {
+		return fmt.Errorf("record review: %w", err)
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// Serializes concurrent presses: the second one sees the first one's review.
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
-			return fmt.Errorf("lock user: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO reviews (id, user_id, kind)
-			SELECT $1, $2, 'weekly'
-			WHERE NOT EXISTS (SELECT 1 FROM reviews
-			                  WHERE user_id = $2 AND kind = 'weekly' AND completed_at > $3)`,
-			id, userID, since,
-		); err != nil {
-			return fmt.Errorf("record review: %w", err)
-		}
-		return nil
-	})
+	return nil
 }
 
 // LastReview returns when the last weekly review was finished; ok is false if never.

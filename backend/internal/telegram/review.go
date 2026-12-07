@@ -19,15 +19,16 @@ import (
 // Weekly review with /review: a walk through the lists, one step after another.
 // Callback data:
 //
-//	"rvs"                                start a review (the weekly nudge's button)
-//	"rv:<since>:<step>:<n>"              show the step at its n-th entry (from 0)
-//	"rv:<since>:<step>:<n>:<act>:<id>"   act on the n-th entry, then show the step again
+//	"rvs"                                 start a review (the weekly nudge's button)
+//	"rv:<review>:<step>:<n>"              show the step at its n-th entry (from 0)
+//	"rv:<review>:<step>:<n>:<act>:<id>"   act on the n-th entry, then show the step again
+//	"rx:<context>:<project>"              add the typed next step to the project in that context
 //
-// <since> identifies the review: see reviewSession.
+// <review> is the review's ID, chosen when it starts; finishing records the review with
+// this ID once, however often a (stale) button is pressed.
 //
 // Steps and their acts: "i" inbox, "c" calendar (n is its page), "w" waiting ("d" received),
-// "p" projects ("a" ask for a next step, "c" complete the project, "x" <context>:
-// add the typed step in that context), "s" someday ("a" back to the inbox, "t" trash),
+// "p" projects ("a" ask for a next step, "c" complete the project), "s" someday ("a" back to the inbox, "t" trash),
 // "f" finish (records the review). A list step past its last entry moves on to the
 // next step, so empty lists are skipped.
 const reviewPrefix = "rv:"
@@ -57,29 +58,14 @@ var reviewTitles = map[reviewStep]i18n.Key{
 // reviewStartData is the weekly nudge's button: it starts a review.
 const reviewStartData = "rvs"
 
-// reviewSession identifies one review: when the previous review was finished at the
-// moment this one started (zero if there was none), in microseconds, Postgres precision.
-// Every button carries it, so finishing records the review once however often a
-// (stale) button is pressed.
-type reviewSession struct{ since time.Time }
+// reviewStepContextPrefix is the context button of a project's next step typed during a review.
+const reviewStepContextPrefix = "rx:"
+
+// reviewSession is one review: every button carries its ID.
+type reviewSession struct{ id uuid.UUID }
 
 func (s reviewSession) data(step reviewStep, n int, act ...string) string {
-	since := int64(0)
-	if !s.since.IsZero() {
-		since = s.since.UnixMicro()
-	}
-	return reviewPrefix + strings.Join(append([]string{strconv.FormatInt(since, 10), string(step), strconv.Itoa(n)}, act...), ":")
-}
-
-func parseReviewSession(code string) (reviewSession, error) {
-	micros, err := strconv.ParseInt(code, 10, 64)
-	if err != nil || micros < 0 {
-		return reviewSession{}, fmt.Errorf("bad review session %q", code)
-	}
-	if micros == 0 {
-		return reviewSession{}, nil
-	}
-	return reviewSession{since: time.UnixMicro(micros)}, nil
+	return reviewPrefix + strings.Join(append([]string{encodeID(s.id), string(step), strconv.Itoa(n)}, act...), ":")
 }
 
 // reviewHorizon is how far ahead the calendar step looks; it pages through the items like /calendar.
@@ -106,17 +92,13 @@ func (h *Handlers) Review(ctx context.Context, telegramID int64) (Response, erro
 	return send(r), nil
 }
 
-// startReview opens a new review session at its first step.
+// startReview opens a new review at its first step.
 func (h *Handlers) startReview(ctx context.Context, u identity.User) (Reply, error) {
-	last, reviewed, err := h.gtd.LastReview(ctx, u.ID)
+	id, err := uuid.NewV7()
 	if err != nil {
 		return Reply{}, err
 	}
-	var s reviewSession
-	if reviewed {
-		s.since = last
-	}
-	return h.reviewView(ctx, u, s, reviewInbox, 0, "")
+	return h.reviewView(ctx, u, reviewSession{id: id}, reviewInbox, 0, "")
 }
 
 // review handles the buttons of the weekly review.
@@ -132,10 +114,11 @@ func (h *Handlers) review(ctx context.Context, u identity.User, data string) (Re
 	if len(parts) != 3 && len(parts) != 5 {
 		return Response{}, fmt.Errorf("bad review callback %q", data)
 	}
-	s, err := parseReviewSession(parts[0])
+	reviewID, err := decodeID(parts[0])
 	if err != nil {
 		return Response{}, err
 	}
+	s := reviewSession{id: reviewID}
 	step := reviewStep(parts[1])
 	if step != reviewFinish && !slices.Contains(reviewSteps, step) {
 		return Response{}, fmt.Errorf("unknown review step in %q", data)
@@ -155,13 +138,11 @@ func (h *Handlers) review(ctx context.Context, u identity.User, data string) (Re
 		case step == reviewWaiting && act == "d":
 			notice, err = h.completeItem(ctx, u, id)
 		case step == reviewProjects && act == "a":
-			d := Dialog{Step: stepReviewStep, ProjectID: id, Position: n, ReviewSince: s.since}
+			d := Dialog{Step: stepReviewStep, ProjectID: id, Position: n, ReviewID: s.id}
 			if err := h.dialogs.Save(ctx, u.ID, d); err != nil {
 				return Response{}, err
 			}
 			return send(promptFor(u, i18n.AskProjectStep)), nil
-		case step == reviewProjects && act == "x":
-			return h.addProjectStep(ctx, u, id)
 		case step == reviewProjects && act == "c":
 			notice, err = h.completeProject(ctx, u, id)
 		case step == reviewSomeday && (act == "a" || act == "t"):
@@ -223,17 +204,21 @@ func (h *Handlers) reviewView(ctx context.Context, u identity.User, s reviewSess
 }
 
 func (h *Handlers) reviewInbox(ctx context.Context, u identity.User, s reviewSession) (Reply, error) {
+	last, reviewed, err := h.gtd.LastReview(ctx, u.ID)
+	if err != nil {
+		return Reply{}, err
+	}
 	count, err := h.gtd.Count(ctx, u.ID, gtd.ListInbox)
 	if err != nil {
 		return Reply{}, err
 	}
 	text := i18n.T(u.Locale, i18n.ReviewFirst)
-	if !s.since.IsZero() {
+	if reviewed {
 		loc, err := time.LoadLocation(u.Timezone)
 		if err != nil {
 			return Reply{}, fmt.Errorf("load timezone %q: %w", u.Timezone, err)
 		}
-		text = fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewLast), formatDate(s.since, false, h.now(), loc))
+		text = fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewLast), formatDate(last, false, h.now(), loc))
 	}
 	next := []Button{{Text: i18n.T(u.Locale, i18n.NextButton), Data: s.data(reviewCalendar, 0)}}
 	if count == 0 {
@@ -366,9 +351,9 @@ func (h *Handlers) reviewSomeday(ctx context.Context, u identity.User, s reviewS
 	}}, false, nil
 }
 
-// finishReview records the review (once per session) and says what is left in the Inbox.
+// finishReview records the review (once) and says what is left in the Inbox.
 func (h *Handlers) finishReview(ctx context.Context, u identity.User, s reviewSession) (Reply, error) {
-	if err := h.gtd.CompleteReview(ctx, u.ID, s.since); err != nil {
+	if err := h.gtd.CompleteReview(ctx, u.ID, s.id); err != nil {
 		return Reply{}, err
 	}
 	count, err := h.gtd.Count(ctx, u.ID, gtd.ListInbox)
@@ -416,6 +401,7 @@ func (h *Handlers) reconsider(ctx context.Context, u identity.User, itemID uuid.
 }
 
 // answerProjectStep takes the typed next step of a project and asks for its context.
+// Another reply to the same question replaces the step.
 func (h *Handlers) answerProjectStep(ctx context.Context, u identity.User, d Dialog, text string) (Response, error) {
 	contexts, err := h.gtd.Contexts(ctx, u.ID)
 	if err != nil {
@@ -427,19 +413,32 @@ func (h *Handlers) answerProjectStep(ctx context.Context, u identity.User, d Dia
 	}
 	rows := make([][]Button, 0, len(contexts))
 	for _, c := range contexts {
-		rows = append(rows, []Button{{Text: c.Name, Data: reviewSession{since: d.ReviewSince}.data(reviewProjects, d.Position, "x", encodeID(c.ID))}})
+		rows = append(rows, []Button{{Text: c.Name, Data: reviewStepContextPrefix + encodeID(c.ID) + ":" + encodeID(d.ProjectID)}})
 	}
 	return send(Reply{Text: i18n.T(u.Locale, i18n.AskContext), Keyboard: rows}), nil
 }
 
 // addProjectStep adds the typed step in the chosen context and shows the project again.
-func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, contextID uuid.UUID) (Response, error) {
+func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, data string) (Response, error) {
+	contextCode, projectCode, ok := strings.Cut(strings.TrimPrefix(data, reviewStepContextPrefix), ":")
+	if !ok {
+		return Response{}, fmt.Errorf("bad step context callback %q", data)
+	}
+	contextID, err := decodeID(contextCode)
+	if err != nil {
+		return Response{}, err
+	}
+	projectID, err := decodeID(projectCode)
+	if err != nil {
+		return Response{}, err
+	}
 	d, err := h.dialogs.Load(ctx, u.ID)
 	if err != nil {
 		return Response{}, err
 	}
-	if d.Step != stepReviewContext {
-		return alreadySorted(u, nil) // a stale button: the step was added or the dialog ended
+	if d.Step != stepReviewContext || d.ProjectID != projectID {
+		// A stale button: the step was added, the dialog ended, or it is about another project now.
+		return alreadySorted(u, nil)
 	}
 	if err := h.dialogs.Clear(ctx, u.ID); err != nil {
 		return Response{}, err
@@ -452,7 +451,7 @@ func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, contextI
 		return Response{}, err
 	}
 	notice := fmt.Sprintf(i18n.T(u.Locale, i18n.StepAdded), shorten(d.Action, maxListedContent))
-	r, err := h.reviewView(ctx, u, reviewSession{since: d.ReviewSince}, reviewProjects, d.Position, notice)
+	r, err := h.reviewView(ctx, u, reviewSession{id: d.ReviewID}, reviewProjects, d.Position, notice)
 	if err != nil {
 		return Response{}, err
 	}

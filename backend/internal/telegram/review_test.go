@@ -227,3 +227,72 @@ func TestStaleButtonDoesNotRecordTheReviewTwice(t *testing.T) {
 		t.Fatalf("reviews recorded after a new review: %d, want 2", len(x.gtd.reviews))
 	}
 }
+
+// A context button of an earlier next-step question does not add the step typed for another project.
+func TestReviewStaleContextButtonOfAnotherProject(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	a, b := uuid.New(), uuid.New()
+	x.gtd.projects = []gtd.ProjectSummary{{ID: a, Title: "move"}, {ID: b, Title: "garden"}}
+	r := last(x.reviewCmd())
+	for range 2 {
+		r = *x.press(r, en(i18n.NextButton)).Replace
+	}
+	wantText(t, r, "(1 of 2) move")
+
+	x.press(r, en(i18n.AddStepButton))
+	choiceA := last(x.answer("call the movers"))
+	r = *x.press(r, en(i18n.NextButton)).Replace
+	wantText(t, r, "(2 of 2) garden")
+	x.press(r, en(i18n.AddStepButton))
+	choiceB := last(x.answer("buy seeds"))
+
+	stale := x.press(choiceA, "Calls").Replace
+	if len(x.gtd.projectSteps[a]) != 0 || len(x.gtd.projectSteps[b]) != 0 {
+		t.Fatalf("a stale button added steps: move %v, garden %v", x.gtd.projectSteps[a], x.gtd.projectSteps[b])
+	}
+	if stale.Text != en(i18n.AlreadySorted) {
+		t.Fatalf("stale button answered %q", stale.Text)
+	}
+	x.press(choiceB, "Home")
+	if steps := x.gtd.projectSteps[b]; !slices.Equal(steps, []string{"buy seeds"}) {
+		t.Fatalf("garden steps = %v, want [buy seeds]", steps)
+	}
+}
+
+// Two reviews started one after another are two reviews: both are recorded when finished.
+func TestTwoReviewsStartedTogetherAreBothRecorded(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	first, second := last(x.reviewCmd()), last(x.reviewCmd())
+	for _, r := range []Reply{first, second} {
+		r = *x.press(r, en(i18n.NextButton)).Replace
+		wantText(t, *x.press(r, en(i18n.NextButton)).Replace, en(i18n.ReviewDone)) // empty lists: finished
+	}
+	if len(x.gtd.reviews) != 2 {
+		t.Fatalf("reviews recorded: %d, want 2", len(x.gtd.reviews))
+	}
+}
+
+// Replying to the next-step question again replaces the step and shows the contexts again.
+func TestReviewReplyAgainReplacesTheStep(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	p := uuid.New()
+	x.gtd.projects = []gtd.ProjectSummary{{ID: p, Title: "move"}}
+	r := last(x.reviewCmd())
+	for range 2 {
+		r = *x.press(r, en(i18n.NextButton)).Replace
+	}
+	x.press(r, en(i18n.AddStepButton))
+	x.answer("call the movers")
+	again := x.answer("book a van")
+	if len(again.Send) == 0 {
+		t.Fatalf("second reply: %+v, want the contexts again", again)
+	}
+	wantText(t, last(again), en(i18n.AskContext))
+	x.press(last(again), "Calls")
+	if steps := x.gtd.projectSteps[p]; !slices.Equal(steps, []string{"book a van"}) {
+		t.Fatalf("steps = %v, want [book a van]", steps)
+	}
+}
