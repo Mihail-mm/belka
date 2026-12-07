@@ -1,0 +1,401 @@
+package telegram
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Mihail-mm/belka/backend/internal/gtd"
+	"github.com/Mihail-mm/belka/backend/internal/i18n"
+	"github.com/Mihail-mm/belka/backend/internal/identity"
+)
+
+// Weekly review with /review: a walk through the lists, one step after another.
+// Callback data:
+//
+//	"rv:<step>:<n>"              show the step at its n-th entry (from 0)
+//	"rv:<step>:<n>:<act>:<id>"   act on the n-th entry, then show the step again
+//
+// Steps and their acts: "i" inbox, "c" calendar, "w" waiting ("d" received),
+// "p" projects ("a" ask for a next step, "c" complete the project, "x" <context>:
+// add the typed step in that context), "s" someday ("a" back to the inbox, "t" trash),
+// "f" finish (records the review). A list step past its last entry moves on to the
+// next step, so empty lists are skipped.
+const reviewPrefix = "rv:"
+
+type reviewStep string
+
+const (
+	reviewInbox    reviewStep = "i"
+	reviewCalendar reviewStep = "c"
+	reviewWaiting  reviewStep = "w"
+	reviewProjects reviewStep = "p"
+	reviewSomeday  reviewStep = "s"
+	reviewFinish   reviewStep = "f"
+)
+
+// reviewSteps are the numbered steps, in order; reviewFinish follows them.
+var reviewSteps = []reviewStep{reviewInbox, reviewCalendar, reviewWaiting, reviewProjects, reviewSomeday}
+
+var reviewTitles = map[reviewStep]i18n.Key{
+	reviewInbox:    i18n.DestInbox,
+	reviewCalendar: i18n.DestCalendar,
+	reviewWaiting:  i18n.DestWaiting,
+	reviewProjects: i18n.DestProject,
+	reviewSomeday:  i18n.DestSomeday,
+}
+
+// reviewHorizon is how far ahead the calendar step looks.
+const reviewHorizon = 14 * 24 * time.Hour
+
+func reviewData(step reviewStep, n int, act ...string) string {
+	return reviewPrefix + strings.Join(append([]string{string(step), strconv.Itoa(n)}, act...), ":")
+}
+
+// nextStep returns the step after s.
+func nextStep(s reviewStep) reviewStep {
+	if i := slices.Index(reviewSteps, s); i+1 < len(reviewSteps) {
+		return reviewSteps[i+1]
+	}
+	return reviewFinish
+}
+
+// Review starts the weekly review.
+func (h *Handlers) Review(ctx context.Context, telegramID int64) (Response, error) {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return startFirst(err)
+	}
+	r, err := h.reviewView(ctx, u, reviewInbox, 0, "")
+	if err != nil {
+		return Response{}, err
+	}
+	return send(r), nil
+}
+
+// review handles the buttons of the weekly review.
+func (h *Handlers) review(ctx context.Context, u identity.User, data string) (Response, error) {
+	parts := strings.Split(strings.TrimPrefix(data, reviewPrefix), ":")
+	if len(parts) != 2 && len(parts) != 4 {
+		return Response{}, fmt.Errorf("bad review callback %q", data)
+	}
+	step := reviewStep(parts[0])
+	if step != reviewFinish && !slices.Contains(reviewSteps, step) {
+		return Response{}, fmt.Errorf("unknown review step in %q", data)
+	}
+	n, err := strconv.Atoi(parts[1])
+	if err != nil || n < 0 {
+		return Response{}, fmt.Errorf("bad review position in %q", data)
+	}
+
+	notice := ""
+	if len(parts) == 4 {
+		id, err := decodeID(parts[3])
+		if err != nil {
+			return Response{}, err
+		}
+		switch act := parts[2]; {
+		case step == reviewWaiting && act == "d":
+			notice, err = h.completeItem(ctx, u, id)
+		case step == reviewProjects && act == "a":
+			if err := h.dialogs.Save(ctx, u.ID, Dialog{Step: stepReviewStep, ProjectID: id, Position: n}); err != nil {
+				return Response{}, err
+			}
+			return send(promptFor(u, i18n.AskProjectStep)), nil
+		case step == reviewProjects && act == "x":
+			return h.addProjectStep(ctx, u, id)
+		case step == reviewProjects && act == "c":
+			notice, err = h.completeProject(ctx, u, id)
+		case step == reviewSomeday && (act == "a" || act == "t"):
+			to, dest := gtd.ListInbox, i18n.DestInbox
+			if act == "t" {
+				to, dest = gtd.ListTrash, i18n.DestTrash
+			}
+			notice, err = h.reconsider(ctx, u, id, to, dest)
+		default:
+			return Response{}, fmt.Errorf("unknown review act in %q", data)
+		}
+		if err != nil {
+			return Response{}, err
+		}
+	}
+	r, err := h.reviewView(ctx, u, step, n, notice)
+	if err != nil {
+		return Response{}, err
+	}
+	return Response{Replace: &r}, nil
+}
+
+// reviewView renders the step at its n-th entry, with notice (the result of an act) on top.
+func (h *Handlers) reviewView(ctx context.Context, u identity.User, step reviewStep, n int, notice string) (Reply, error) {
+	var (
+		r       Reply
+		skipped bool
+		err     error
+	)
+	switch step {
+	case reviewInbox:
+		r, err = h.reviewInbox(ctx, u)
+	case reviewCalendar:
+		r, err = h.reviewCalendar(ctx, u)
+	case reviewWaiting:
+		r, skipped, err = h.reviewWaiting(ctx, u, n)
+	case reviewProjects:
+		r, skipped, err = h.reviewProjects(ctx, u, n)
+	case reviewSomeday:
+		r, skipped, err = h.reviewSomeday(ctx, u, n)
+	case reviewFinish:
+		r, err = h.finishReview(ctx, u)
+	}
+	if err != nil {
+		return Reply{}, err
+	}
+	if skipped {
+		return h.reviewView(ctx, u, nextStep(step), 0, notice)
+	}
+	if step != reviewFinish {
+		header := fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewHeader),
+			slices.Index(reviewSteps, step)+1, len(reviewSteps), i18n.T(u.Locale, reviewTitles[step]))
+		r.Text = header + "\n\n" + r.Text
+	}
+	if notice != "" {
+		r.Text = notice + "\n\n" + r.Text
+	}
+	return r, nil
+}
+
+func (h *Handlers) reviewInbox(ctx context.Context, u identity.User) (Reply, error) {
+	last, reviewed, err := h.gtd.LastReview(ctx, u.ID)
+	if err != nil {
+		return Reply{}, err
+	}
+	count, err := h.gtd.Count(ctx, u.ID, gtd.ListInbox)
+	if err != nil {
+		return Reply{}, err
+	}
+	text := i18n.T(u.Locale, i18n.ReviewFirst)
+	if reviewed {
+		loc, err := time.LoadLocation(u.Timezone)
+		if err != nil {
+			return Reply{}, fmt.Errorf("load timezone %q: %w", u.Timezone, err)
+		}
+		text = fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewLast), formatDate(last, false, h.now(), loc))
+	}
+	next := []Button{{Text: i18n.T(u.Locale, i18n.NextButton), Data: reviewData(reviewCalendar, 0)}}
+	if count == 0 {
+		return Reply{Text: text + "\n" + i18n.T(u.Locale, i18n.ReviewInboxEmpty), Keyboard: [][]Button{next}}, nil
+	}
+	return Reply{
+		Text: text + "\n" + fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewInbox), count),
+		Keyboard: [][]Button{
+			{{Text: i18n.T(u.Locale, i18n.ProcessButton), Data: processInboxData}},
+			next,
+		},
+	}, nil
+}
+
+func (h *Handlers) reviewCalendar(ctx context.Context, u identity.User) (Reply, error) {
+	entries, _, err := h.gtd.ListPage(ctx, u.ID, gtd.ListCalendar, 0, pageSize) // ordered by date
+	if err != nil {
+		return Reply{}, err
+	}
+	loc, err := time.LoadLocation(u.Timezone)
+	if err != nil {
+		return Reply{}, fmt.Errorf("load timezone %q: %w", u.Timezone, err)
+	}
+	now := h.now()
+	var lines []string
+	for _, e := range entries {
+		if e.DueAt.After(now.Add(reviewHorizon)) {
+			break
+		}
+		lines = append(lines, entryLine(u, viewCalendar, e, now, loc))
+	}
+	text := i18n.T(u.Locale, i18n.ReviewCalendarNone)
+	if len(lines) > 0 {
+		text = strings.Join(lines, "\n") + "\n\n" + i18n.T(u.Locale, i18n.ReviewCalendar)
+	}
+	return Reply{Text: text, Keyboard: [][]Button{
+		{{Text: i18n.T(u.Locale, i18n.NextButton), Data: reviewData(reviewWaiting, 0)}},
+	}}, nil
+}
+
+// reviewEntry returns the n-th open entry of list and the list's size; ok is false past the end.
+func (h *Handlers) reviewEntry(ctx context.Context, u identity.User, list gtd.List, n int) (e gtd.Entry, total int, ok bool, err error) {
+	total, err = h.gtd.Count(ctx, u.ID, list)
+	if err != nil || n >= total {
+		return gtd.Entry{}, 0, false, err
+	}
+	entries, _, err := h.gtd.ListPage(ctx, u.ID, list, n, 1)
+	if err != nil || len(entries) == 0 {
+		return gtd.Entry{}, 0, false, err
+	}
+	return entries[0], total, true, nil
+}
+
+func position(u identity.User, n, total int) string {
+	return fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewPosition), n+1, total)
+}
+
+func (h *Handlers) reviewWaiting(ctx context.Context, u identity.User, n int) (Reply, bool, error) {
+	e, total, ok, err := h.reviewEntry(ctx, u, gtd.ListWaiting, n)
+	if err != nil || !ok {
+		return Reply{}, true, err
+	}
+	loc, err := time.LoadLocation(u.Timezone)
+	if err != nil {
+		return Reply{}, false, fmt.Errorf("load timezone %q: %w", u.Timezone, err)
+	}
+	text := position(u, n, total) + " " + entryLine(u, viewWaiting, e, h.now(), loc) + "\n\n" +
+		i18n.T(u.Locale, i18n.ReviewWaiting)
+	return Reply{Text: text, Keyboard: [][]Button{
+		{
+			{Text: i18n.T(u.Locale, i18n.ReceivedButton), Data: reviewData(reviewWaiting, n, "d", encodeID(e.ID))},
+			{Text: i18n.T(u.Locale, i18n.KeepWaitingButton), Data: reviewData(reviewWaiting, n+1)},
+		},
+		{{Text: i18n.T(u.Locale, i18n.SkipStepButton), Data: reviewData(reviewProjects, 0)}},
+	}}, false, nil
+}
+
+func (h *Handlers) reviewProjects(ctx context.Context, u identity.User, n int) (Reply, bool, error) {
+	total, err := h.gtd.ActiveProjectCount(ctx, u.ID)
+	if err != nil || n >= total {
+		return Reply{}, true, err
+	}
+	projects, _, err := h.gtd.ActiveProjects(ctx, u.ID, n, 1)
+	if err != nil || len(projects) == 0 {
+		return Reply{}, true, err
+	}
+	p := projects[0]
+	text := position(u, n, total) + " " + shorten(p.Title, maxListedContent) + "\n\n"
+	var keyboard [][]Button
+	if p.NextActions == 0 {
+		text += i18n.T(u.Locale, i18n.ReviewStuck)
+		keyboard = append(keyboard, []Button{{Text: i18n.T(u.Locale, i18n.AddStepButton), Data: reviewData(reviewProjects, n, "a", encodeID(p.ID))}})
+	} else {
+		text += fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewSteps), p.NextActions)
+	}
+	keyboard = append(keyboard,
+		[]Button{
+			{Text: i18n.T(u.Locale, i18n.ProjectDoneButton), Data: reviewData(reviewProjects, n, "c", encodeID(p.ID))},
+			{Text: i18n.T(u.Locale, i18n.NextButton), Data: reviewData(reviewProjects, n+1)},
+		},
+		[]Button{{Text: i18n.T(u.Locale, i18n.SkipStepButton), Data: reviewData(reviewSomeday, 0)}},
+	)
+	return Reply{Text: text, Keyboard: keyboard}, false, nil
+}
+
+func (h *Handlers) reviewSomeday(ctx context.Context, u identity.User, n int) (Reply, bool, error) {
+	e, total, ok, err := h.reviewEntry(ctx, u, gtd.ListSomeday, n)
+	if err != nil || !ok {
+		return Reply{}, true, err
+	}
+	text := position(u, n, total) + " " + shorten(e.Content, maxListedContent) + "\n\n" + i18n.T(u.Locale, i18n.ReviewSomeday)
+	return Reply{Text: text, Keyboard: [][]Button{
+		{
+			{Text: i18n.T(u.Locale, i18n.StartButton), Data: reviewData(reviewSomeday, n, "a", encodeID(e.ID))},
+			{Text: i18n.T(u.Locale, i18n.TrashButton), Data: reviewData(reviewSomeday, n, "t", encodeID(e.ID))},
+			{Text: i18n.T(u.Locale, i18n.KeepButton), Data: reviewData(reviewSomeday, n+1)},
+		},
+		{{Text: i18n.T(u.Locale, i18n.SkipStepButton), Data: reviewData(reviewFinish, 0)}},
+	}}, false, nil
+}
+
+// finishReview records the review and says what is left in the Inbox.
+func (h *Handlers) finishReview(ctx context.Context, u identity.User) (Reply, error) {
+	if err := h.gtd.CompleteReview(ctx, u.ID); err != nil {
+		return Reply{}, err
+	}
+	count, err := h.gtd.Count(ctx, u.ID, gtd.ListInbox)
+	if err != nil {
+		return Reply{}, err
+	}
+	text := i18n.T(u.Locale, i18n.ReviewDone)
+	if count > 0 {
+		text += "\n" + fmt.Sprintf(i18n.T(u.Locale, i18n.ReviewDoneInbox), count)
+	}
+	return Reply{Text: text}, nil
+}
+
+// completeProject returns the notice of completing a project; "" if it is no longer active.
+func (h *Handlers) completeProject(ctx context.Context, u identity.User, projectID uuid.UUID) (string, error) {
+	switch err := h.gtd.CompleteProject(ctx, u.ID, projectID); {
+	case err == nil:
+		return i18n.T(u.Locale, i18n.ProjectDone), nil
+	case errors.Is(err, gtd.ErrProjectHasOpenItems):
+		return i18n.T(u.Locale, i18n.ProjectHasOpen), nil
+	case errors.Is(err, gtd.ErrProjectNotFound):
+		return "", nil
+	default:
+		return "", err
+	}
+}
+
+// reconsider moves a Someday/Maybe item and returns the notice; "" if it was moved already.
+func (h *Handlers) reconsider(ctx context.Context, u identity.User, itemID uuid.UUID, to gtd.List, dest i18n.Key) (string, error) {
+	item, err := h.gtd.Item(ctx, u.ID, itemID)
+	if errors.Is(err, gtd.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	err = h.gtd.ReconsiderSomeday(ctx, u.ID, itemID, to)
+	if errors.Is(err, gtd.ErrNotOpen) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(i18n.T(u.Locale, i18n.Moved), shorten(item.Content, maxListedContent), i18n.T(u.Locale, dest)), nil
+}
+
+// answerProjectStep takes the typed next step of a project and asks for its context.
+func (h *Handlers) answerProjectStep(ctx context.Context, u identity.User, d Dialog, text string) (Response, error) {
+	contexts, err := h.gtd.Contexts(ctx, u.ID)
+	if err != nil {
+		return Response{}, err
+	}
+	d.Action, d.Step = text, stepReviewContext
+	if err := h.dialogs.Save(ctx, u.ID, d); err != nil {
+		return Response{}, err
+	}
+	rows := make([][]Button, 0, len(contexts))
+	for _, c := range contexts {
+		rows = append(rows, []Button{{Text: c.Name, Data: reviewData(reviewProjects, d.Position, "x", encodeID(c.ID))}})
+	}
+	return send(Reply{Text: i18n.T(u.Locale, i18n.AskContext), Keyboard: rows}), nil
+}
+
+// addProjectStep adds the typed step in the chosen context and shows the project again.
+func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, contextID uuid.UUID) (Response, error) {
+	d, err := h.dialogs.Load(ctx, u.ID)
+	if err != nil {
+		return Response{}, err
+	}
+	if d.Step != stepReviewContext {
+		return alreadySorted(u, nil) // a stale button: the step was added or the dialog ended
+	}
+	if err := h.dialogs.Clear(ctx, u.ID); err != nil {
+		return Response{}, err
+	}
+	err = h.gtd.AddProjectStep(ctx, u.ID, d.ProjectID, d.Action, contextID)
+	if errors.Is(err, gtd.ErrProjectNotFound) || errors.Is(err, gtd.ErrContextNotFound) {
+		return alreadySorted(u, nil)
+	}
+	if err != nil {
+		return Response{}, err
+	}
+	notice := fmt.Sprintf(i18n.T(u.Locale, i18n.StepAdded), shorten(d.Action, maxListedContent))
+	r, err := h.reviewView(ctx, u, reviewProjects, d.Position, notice)
+	if err != nil {
+		return Response{}, err
+	}
+	return Response{Replace: &r}, nil
+}

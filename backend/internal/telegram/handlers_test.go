@@ -112,6 +112,9 @@ type fakeGTD struct {
 	// contextsInUse are contexts with open next actions, which cannot be deleted.
 	contextsInUse map[uuid.UUID]bool
 	seq           int
+	// Weekly review: steps added to projects, finished reviews.
+	projectSteps map[uuid.UUID][]string
+	reviews      []time.Time
 }
 
 // put adds an item straight into a list; e carries its list fields.
@@ -218,6 +221,74 @@ func (f *fakeGTD) DeleteContext(_ context.Context, _ uuid.UUID, id uuid.UUID) er
 	return nil
 }
 
+func (f *fakeGTD) Count(_ context.Context, _ uuid.UUID, list gtd.List) (int, error) {
+	n := 0
+	for _, it := range f.items {
+		if it.List == list && !it.Done {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeGTD) ActiveProjectCount(context.Context, uuid.UUID) (int, error) {
+	return len(f.projects), nil
+}
+
+func (f *fakeGTD) project(id uuid.UUID) (int, error) {
+	i := slices.IndexFunc(f.projects, func(p gtd.ProjectSummary) bool { return p.ID == id })
+	if i < 0 {
+		return 0, gtd.ErrProjectNotFound
+	}
+	return i, nil
+}
+
+func (f *fakeGTD) AddProjectStep(_ context.Context, _ uuid.UUID, projectID uuid.UUID, content string, contextID uuid.UUID) error {
+	i, err := f.project(projectID)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(f.contexts, func(c gtd.Context) bool { return c.ID == contextID }) {
+		return gtd.ErrContextNotFound
+	}
+	f.projects[i].NextActions++
+	f.projectSteps[projectID] = append(f.projectSteps[projectID], content)
+	return nil
+}
+
+func (f *fakeGTD) CompleteProject(_ context.Context, _ uuid.UUID, projectID uuid.UUID) error {
+	i, err := f.project(projectID)
+	if err != nil {
+		return err
+	}
+	if f.projects[i].NextActions > 0 {
+		return gtd.ErrProjectHasOpenItems
+	}
+	f.projects = slices.Delete(f.projects, i, i+1)
+	return nil
+}
+
+func (f *fakeGTD) ReconsiderSomeday(_ context.Context, _ uuid.UUID, id uuid.UUID, to gtd.List) error {
+	it, ok := f.items[id]
+	if !ok || it.List != gtd.ListSomeday || it.Done {
+		return gtd.ErrNotOpen
+	}
+	it.List = to
+	return nil
+}
+
+func (f *fakeGTD) CompleteReview(context.Context, uuid.UUID) error {
+	f.reviews = append(f.reviews, time.Now())
+	return nil
+}
+
+func (f *fakeGTD) LastReview(context.Context, uuid.UUID) (time.Time, bool, error) {
+	if len(f.reviews) == 0 {
+		return time.Time{}, false, nil
+	}
+	return f.reviews[len(f.reviews)-1], true, nil
+}
+
 func pageOf[T any](all []T, page, size int) ([]T, bool) {
 	from := min(page*size, len(all))
 	to := min(from+size, len(all))
@@ -226,9 +297,10 @@ func pageOf[T any](all []T, page, size int) ([]T, bool) {
 
 func newFakeGTD() *fakeGTD {
 	return &fakeGTD{
-		items:     map[uuid.UUID]*fakeItem{},
-		contexts:  []gtd.Context{{ID: uuid.New(), Name: "Home"}, {ID: uuid.New(), Name: "Calls"}, {ID: uuid.New(), Name: "Work"}},
-		decisions: map[uuid.UUID]gtd.Decision{},
+		items:        map[uuid.UUID]*fakeItem{},
+		contexts:     []gtd.Context{{ID: uuid.New(), Name: "Home"}, {ID: uuid.New(), Name: "Calls"}, {ID: uuid.New(), Name: "Work"}},
+		decisions:    map[uuid.UUID]gtd.Decision{},
+		projectSteps: map[uuid.UUID][]string{},
 	}
 }
 

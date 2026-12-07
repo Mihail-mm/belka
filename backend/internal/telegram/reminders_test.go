@@ -73,13 +73,12 @@ func TestDailyNudgeStartsClarifying(t *testing.T) {
 	}
 }
 
-func TestRitualNudgesWithoutButtons(t *testing.T) {
+func TestEmptyInboxNudgeHasNoButtons(t *testing.T) {
 	for _, c := range []struct {
 		r    scheduler.Reminder
 		want i18n.Key
 	}{
 		{scheduler.Reminder{Kind: rituals.KindDaily, Locale: i18n.RU}, i18n.DailyNudgeEmpty},
-		{scheduler.Reminder{Kind: rituals.KindWeekly, Locale: i18n.RU}, i18n.WeeklyNudge},
 	} {
 		msg, err := notification(c.r, time.Now())
 		if err != nil {

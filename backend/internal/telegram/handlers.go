@@ -38,6 +38,13 @@ type GTD interface {
 	AddContext(ctx context.Context, userID uuid.UUID, name string) (gtd.Context, error)
 	RenameContext(ctx context.Context, userID, contextID uuid.UUID, name string) error
 	DeleteContext(ctx context.Context, userID, contextID uuid.UUID) error
+	Count(ctx context.Context, userID uuid.UUID, list gtd.List) (int, error)
+	ActiveProjectCount(ctx context.Context, userID uuid.UUID) (int, error)
+	AddProjectStep(ctx context.Context, userID, projectID uuid.UUID, content string, contextID uuid.UUID) error
+	CompleteProject(ctx context.Context, userID, projectID uuid.UUID) error
+	ReconsiderSomeday(ctx context.Context, userID, itemID uuid.UUID, to gtd.List) error
+	CompleteReview(ctx context.Context, userID uuid.UUID) error
+	LastReview(ctx context.Context, userID uuid.UUID) (at time.Time, ok bool, err error)
 }
 
 // Settings changes user preferences.
@@ -237,6 +244,8 @@ func (h *Handlers) Callback(ctx context.Context, telegramID int64, data string) 
 		return h.manageContext(ctx, u, data)
 	case strings.HasPrefix(data, settingsPrefix):
 		return h.changeSettings(ctx, u, data)
+	case strings.HasPrefix(data, reviewPrefix):
+		return h.review(ctx, u, data)
 	default:
 		return Response{}, fmt.Errorf("unknown callback data %q", data)
 	}
