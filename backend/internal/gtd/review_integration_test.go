@@ -61,11 +61,17 @@ func TestAddProjectStepAndCompleteProject(t *testing.T) {
 	project := emptyProject(t, s, user, "move")
 	ctxID := firstContext(t, s, user)
 
-	if err := s.AddProjectStep(t.Context(), newUser(t, pool), project, "steal", ctxID); !errors.Is(err, ErrProjectNotFound) {
+	if err := s.AddProjectStep(t.Context(), newUser(t, pool), project, uuid.New(), "steal", ctxID); !errors.Is(err, ErrProjectNotFound) {
 		t.Fatalf("another user's project: got %v, want ErrProjectNotFound", err)
 	}
-	if err := s.AddProjectStep(t.Context(), user, project, "pack books", ctxID); err != nil {
-		t.Fatal(err)
+	if err := s.AddProjectStep(t.Context(), user, project, uuid.Nil, "no ID", ctxID); err == nil {
+		t.Fatal("a step without an ID was added")
+	}
+	step := uuid.New()
+	for range 2 { // a double tap
+		if err := s.AddProjectStep(t.Context(), user, project, step, "pack books", ctxID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	projects, _, err := s.ActiveProjects(t.Context(), user, 0, 10)
 	if err != nil || len(projects) != 1 || projects[0].NextActions != 1 {
@@ -91,7 +97,7 @@ func TestAddProjectStepAndCompleteProject(t *testing.T) {
 	if err := s.CompleteProject(t.Context(), user, project); !errors.Is(err, ErrProjectNotFound) {
 		t.Fatalf("completing twice: got %v, want ErrProjectNotFound", err)
 	}
-	if err := s.AddProjectStep(t.Context(), user, project, "late", ctxID); !errors.Is(err, ErrProjectNotFound) {
+	if err := s.AddProjectStep(t.Context(), user, project, uuid.New(), "late", ctxID); !errors.Is(err, ErrProjectNotFound) {
 		t.Fatalf("step of a done project: got %v, want ErrProjectNotFound", err)
 	}
 }
@@ -108,7 +114,7 @@ func TestAddProjectStepToDeletedContext(t *testing.T) {
 	if err := s.DeleteContext(t.Context(), user, extra.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddProjectStep(t.Context(), user, project, "dig", extra.ID); !errors.Is(err, ErrContextNotFound) {
+	if err := s.AddProjectStep(t.Context(), user, project, uuid.New(), "dig", extra.ID); !errors.Is(err, ErrContextNotFound) {
 		t.Fatalf("got %v, want ErrContextNotFound", err)
 	}
 }

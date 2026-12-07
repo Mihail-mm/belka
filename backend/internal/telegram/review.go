@@ -28,6 +28,9 @@ import (
 // this ID. Once it is recorded, the review's buttons change nothing and show its end:
 // it may go on in two messages (a project is shown again after its next step is added).
 //
+// A next step once typed is kept: its context button adds it even if the review is finished
+// meanwhile, once however often it is pressed, and asks again if the context was deleted.
+//
 // Steps and their acts: "i" inbox, "c" calendar (n is its page), "w" waiting ("d" received),
 // "p" projects ("a" ask for a next step, "c" complete the project), "s" someday ("a" back to the inbox, "t" trash),
 // "f" finish (records the review). A list step past its last entry moves on to the
@@ -146,7 +149,11 @@ func (h *Handlers) review(ctx context.Context, u identity.User, data string) (Re
 		case step == reviewWaiting && act == "d":
 			notice, err = h.completeItem(ctx, u, id)
 		case step == reviewProjects && act == "a":
-			d := Dialog{Step: stepReviewStep, ProjectID: id, Position: n, ReviewID: s.id}
+			stepID, err := uuid.NewV7()
+			if err != nil {
+				return Response{}, err
+			}
+			d := Dialog{Step: stepReviewStep, ProjectID: id, Position: n, ReviewID: s.id, StepID: stepID}
 			if err := h.dialogs.Save(ctx, u.ID, d); err != nil {
 				return Response{}, err
 			}
@@ -425,7 +432,7 @@ func (h *Handlers) reconsider(ctx context.Context, u identity.User, itemID uuid.
 // answerProjectStep takes the typed next step of a project and asks for its context.
 // Another reply to the same question replaces the step.
 func (h *Handlers) answerProjectStep(ctx context.Context, u identity.User, d Dialog, text string) (Response, error) {
-	contexts, err := h.gtd.Contexts(ctx, u.ID)
+	r, err := h.stepContextChoice(ctx, u, d.ProjectID)
 	if err != nil {
 		return Response{}, err
 	}
@@ -433,14 +440,24 @@ func (h *Handlers) answerProjectStep(ctx context.Context, u identity.User, d Dia
 	if err := h.dialogs.Save(ctx, u.ID, d); err != nil {
 		return Response{}, err
 	}
-	rows := make([][]Button, 0, len(contexts))
-	for _, c := range contexts {
-		rows = append(rows, []Button{{Text: c.Name, Data: reviewStepContextPrefix + encodeID(c.ID) + ":" + encodeID(d.ProjectID)}})
-	}
-	return send(Reply{Text: i18n.T(u.Locale, i18n.AskContext), Keyboard: rows}), nil
+	return send(r), nil
 }
 
-// addProjectStep adds the typed step in the chosen context and shows the project again.
+// stepContextChoice asks for the context of a project's typed next step.
+func (h *Handlers) stepContextChoice(ctx context.Context, u identity.User, projectID uuid.UUID) (Reply, error) {
+	contexts, err := h.gtd.Contexts(ctx, u.ID)
+	if err != nil {
+		return Reply{}, err
+	}
+	rows := make([][]Button, 0, len(contexts))
+	for _, c := range contexts {
+		rows = append(rows, []Button{{Text: c.Name, Data: reviewStepContextPrefix + encodeID(c.ID) + ":" + encodeID(projectID)}})
+	}
+	return Reply{Text: i18n.T(u.Locale, i18n.AskContext), Keyboard: rows}, nil
+}
+
+// addProjectStep adds the typed step in the chosen context and shows the project again,
+// or the review's end if the review was finished meanwhile.
 func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, data string) (Response, error) {
 	contextCode, projectCode, ok := strings.Cut(strings.TrimPrefix(data, reviewStepContextPrefix), ":")
 	if !ok {
@@ -462,6 +479,19 @@ func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, data str
 		// A stale button: the step was added, the dialog ended, or it is about another project now.
 		return alreadySorted(u, nil)
 	}
+	err = h.gtd.AddProjectStep(ctx, u.ID, d.ProjectID, d.StepID, d.Action, contextID)
+	switch {
+	case errors.Is(err, gtd.ErrContextNotFound): // deleted meanwhile: the step is kept, choose again
+		r, err := h.stepContextChoice(ctx, u, d.ProjectID)
+		if err != nil {
+			return Response{}, err
+		}
+		return Response{Replace: &r}, nil
+	case errors.Is(err, gtd.ErrProjectNotFound): // done or gone: nothing to add the step to
+		return alreadySorted(u, h.dialogs.Clear(ctx, u.ID))
+	case err != nil:
+		return Response{}, err
+	}
 	if err := h.dialogs.Clear(ctx, u.ID); err != nil {
 		return Response{}, err
 	}
@@ -469,18 +499,12 @@ func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, data str
 	if err != nil {
 		return Response{}, err
 	}
+	step, n := reviewProjects, d.Position
 	if finished {
-		return h.reviewEnded(ctx, u)
-	}
-	err = h.gtd.AddProjectStep(ctx, u.ID, d.ProjectID, d.Action, contextID)
-	if errors.Is(err, gtd.ErrProjectNotFound) || errors.Is(err, gtd.ErrContextNotFound) {
-		return alreadySorted(u, nil)
-	}
-	if err != nil {
-		return Response{}, err
+		step, n = reviewFinish, 0
 	}
 	notice := fmt.Sprintf(i18n.T(u.Locale, i18n.StepAdded), shorten(d.Action, maxListedContent))
-	r, err := h.reviewView(ctx, u, reviewSession{id: d.ReviewID}, reviewProjects, d.Position, notice)
+	r, err := h.reviewView(ctx, u, reviewSession{id: d.ReviewID}, step, n, notice)
 	if err != nil {
 		return Response{}, err
 	}

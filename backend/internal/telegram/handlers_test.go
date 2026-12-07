@@ -112,8 +112,9 @@ type fakeGTD struct {
 	// contextsInUse are contexts with open next actions, which cannot be deleted.
 	contextsInUse map[uuid.UUID]bool
 	seq           int
-	// Weekly review: steps added to projects, finished reviews.
+	// Weekly review: steps added to projects and their IDs, finished reviews.
 	projectSteps map[uuid.UUID][]string
+	stepIDs      []uuid.UUID
 	reviews      []time.Time
 	reviewIDs    []uuid.UUID
 }
@@ -255,16 +256,20 @@ func (f *fakeGTD) project(id uuid.UUID) (int, error) {
 	return i, nil
 }
 
-func (f *fakeGTD) AddProjectStep(_ context.Context, _ uuid.UUID, projectID uuid.UUID, content string, contextID uuid.UUID) error {
+func (f *fakeGTD) AddProjectStep(_ context.Context, _ uuid.UUID, projectID, stepID uuid.UUID, content string, contextID uuid.UUID) error {
 	i, err := f.project(projectID)
 	if err != nil {
 		return err
+	}
+	if slices.Contains(f.stepIDs, stepID) {
+		return nil
 	}
 	if !slices.ContainsFunc(f.contexts, func(c gtd.Context) bool { return c.ID == contextID }) {
 		return gtd.ErrContextNotFound
 	}
 	f.projects[i].NextActions++
 	f.projectSteps[projectID] = append(f.projectSteps[projectID], content)
+	f.stepIDs = append(f.stepIDs, stepID)
 	return nil
 }
 

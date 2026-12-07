@@ -46,11 +46,12 @@ type Dialog struct {
 	Plan      string    `json:"plan,omitempty"`
 	FirstStep string    `json:"first_step,omitempty"`
 	// Weekly review: the review, the project getting a next step, its position in the review,
-	// and the typed step.
+	// the typed step and its ID, chosen when it is asked for, so that it is added once.
 	ReviewID  uuid.UUID `json:"review_id"`
 	ProjectID uuid.UUID `json:"project_id"`
 	Position  int       `json:"position,omitempty"`
 	Action    string    `json:"action,omitempty"`
+	StepID    uuid.UUID `json:"step_id"`
 }
 
 // PGDialogs stores dialogs in the tg_dialog_states table.

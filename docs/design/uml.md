@@ -182,7 +182,7 @@ stateDiagram-v2
     inbox --> someday
     inbox --> next
     inbox --> completed : 2-minute rule
-    someday --> next : weekly review
+    someday --> inbox : weekly review
     someday --> trash : weekly review
     waiting --> next : answer received, follow-up needed
     waiting --> completed

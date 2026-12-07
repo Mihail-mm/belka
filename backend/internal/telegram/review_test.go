@@ -1,11 +1,13 @@
 package telegram
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/google/uuid"
 
@@ -235,7 +237,7 @@ func TestFinishedReviewButtonsChangeNothing(t *testing.T) {
 	u := x.registered()
 	move, garden := uuid.New(), uuid.New()
 	x.gtd.projects = []gtd.ProjectSummary{{ID: move, Title: "move"}, {ID: garden, Title: "garden"}}
-	kite := x.gtd.put(gtd.ListSomeday, "kite", gtd.Entry{})
+	x.gtd.put(gtd.ListSomeday, "kite", gtd.Entry{})
 	old := last(x.reviewCmd())
 	for range 2 {
 		old = *x.press(old, en(i18n.NextButton)).Replace
@@ -261,16 +263,122 @@ func TestFinishedReviewButtonsChangeNothing(t *testing.T) {
 	if _, open := x.dialogs.m[u.ID]; open {
 		t.Error("a finished review asked for a next step")
 	}
-	if x.gtd.items[kite].List != gtd.ListSomeday {
-		t.Error("a finished review moved a someday item")
-	}
 	if len(x.gtd.reviews) != 1 {
 		t.Errorf("reviews recorded: %d, want 1", len(x.gtd.reviews))
 	}
 }
 
-// A next step typed for a finished review is not added: its context buttons show the review's end.
-func TestFinishedReviewContextButtonChangesNothing(t *testing.T) {
+// Every act of a finished review changes nothing, whatever stale message it comes from.
+func TestFinishedReviewActsChangeNothing(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	p := uuid.New()
+	x.gtd.projects = []gtd.ProjectSummary{{ID: p, Title: "move"}}
+	parcel := x.gtd.put(gtd.ListWaiting, "parcel", gtd.Entry{WaitingFor: "post", WaitingSince: x.h.now()})
+	kite := x.gtd.put(gtd.ListSomeday, "kite", gtd.Entry{})
+	r := last(x.reviewCmd())
+	for _, label := range []string{en(i18n.NextButton), en(i18n.NextButton), en(i18n.SkipStepButton), en(i18n.SkipStepButton)} {
+		r = *x.press(r, label).Replace
+	}
+	wantText(t, *x.press(r, en(i18n.SkipStepButton)).Replace, en(i18n.ReviewDone))
+
+	s := reviewSession{id: x.gtd.reviewIDs[0]}
+	for _, data := range []string{
+		s.data(reviewWaiting, 0, "d", encodeID(parcel)),
+		s.data(reviewProjects, 0, "a", encodeID(p)),
+		s.data(reviewProjects, 0, "c", encodeID(p)),
+		s.data(reviewSomeday, 0, "a", encodeID(kite)),
+		s.data(reviewSomeday, 0, "t", encodeID(kite)),
+	} {
+		got := x.must(x.h.Callback(t.Context(), tgUser, data))
+		if got.Replace == nil || !strings.Contains(got.Replace.Text, en(i18n.ReviewDone)) || len(got.Replace.Keyboard) > 0 || len(got.Send) > 0 {
+			t.Errorf("%q of a finished review: %+v, want only its end", data, got)
+		}
+	}
+	if x.gtd.items[parcel].Done {
+		t.Error("a finished review completed a waiting item")
+	}
+	if _, err := x.gtd.project(p); err != nil {
+		t.Error("a finished review completed a project")
+	}
+	if _, open := x.dialogs.m[u.ID]; open {
+		t.Error("a finished review asked for a next step")
+	}
+	if x.gtd.items[kite].List != gtd.ListSomeday {
+		t.Error("a finished review moved a someday item")
+	}
+}
+
+// A next step typed is kept: answered after the review is finished, it is still added.
+func TestStepTypedAfterTheReviewIsFinishedIsAdded(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	p := uuid.New()
+	x.gtd.projects = []gtd.ProjectSummary{{ID: p, Title: "move"}}
+	r := last(x.reviewCmd())
+	for range 2 {
+		r = *x.press(r, en(i18n.NextButton)).Replace
+	}
+	x.press(r, en(i18n.AddStepButton))
+	wantText(t, *x.press(r, en(i18n.SkipStepButton)).Replace, en(i18n.ReviewDone))
+
+	choice := last(x.answer("call the movers"))
+	wantText(t, choice, en(i18n.AskContext))
+	got := x.press(choice, "Calls")
+	if steps := x.gtd.projectSteps[p]; !slices.Equal(steps, []string{"call the movers"}) {
+		t.Fatalf("steps = %v, want [call the movers]", steps)
+	}
+	if got.Replace == nil || len(got.Replace.Keyboard) > 0 {
+		t.Fatalf("answer: %+v, want the step added and the review's end", got)
+	}
+	wantText(t, *got.Replace, fmt.Sprintf(en(i18n.StepAdded), "call the movers"))
+	wantText(t, *got.Replace, en(i18n.ReviewDone))
+	if _, open := x.dialogs.m[u.ID]; open {
+		t.Error("the question is still open")
+	}
+}
+
+// staleDialogs returns the first loaded dialog to every Load, as when both handlers
+// of a double tap load the dialog before either clears it.
+type staleDialogs struct {
+	*fakeDialogs
+	first *Dialog
+}
+
+func (s *staleDialogs) Load(ctx context.Context, userID uuid.UUID) (Dialog, error) {
+	if s.first == nil {
+		d, err := s.fakeDialogs.Load(ctx, userID)
+		if err != nil {
+			return Dialog{}, err
+		}
+		s.first = &d
+	}
+	return *s.first, nil
+}
+
+// A double tap on a context button adds the typed step once.
+func TestReviewDoubleTapAddsTheStepOnce(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	p := uuid.New()
+	x.gtd.projects = []gtd.ProjectSummary{{ID: p, Title: "move"}}
+	r := last(x.reviewCmd())
+	for range 2 {
+		r = *x.press(r, en(i18n.NextButton)).Replace
+	}
+	x.press(r, en(i18n.AddStepButton))
+	choice := last(x.answer("call the movers"))
+
+	x.h.dialogs = &staleDialogs{fakeDialogs: x.dialogs}
+	x.press(choice, "Calls")
+	x.press(choice, "Calls")
+	if steps := x.gtd.projectSteps[p]; !slices.Equal(steps, []string{"call the movers"}) {
+		t.Fatalf("steps = %v, want [call the movers] once", steps)
+	}
+}
+
+// A context deleted before its button is pressed: the typed step is kept, the contexts are asked again.
+func TestReviewStepContextDeletedMeanwhile(t *testing.T) {
 	x := newHarness(t)
 	u := x.registered()
 	p := uuid.New()
@@ -281,17 +389,34 @@ func TestFinishedReviewContextButtonChangesNothing(t *testing.T) {
 	}
 	x.press(r, en(i18n.AddStepButton))
 	choice := last(x.answer("call the movers"))
-	wantText(t, *x.press(r, en(i18n.SkipStepButton)).Replace, en(i18n.ReviewDone))
+	calls := slices.IndexFunc(x.gtd.contexts, func(c gtd.Context) bool { return c.Name == "Calls" })
+	if err := x.gtd.DeleteContext(t.Context(), u.ID, x.gtd.contexts[calls].ID); err != nil {
+		t.Fatal(err)
+	}
 
-	got := x.press(choice, "Calls")
-	if got.Replace == nil || !strings.Contains(got.Replace.Text, en(i18n.ReviewDone)) || len(got.Replace.Keyboard) > 0 {
-		t.Errorf("context button of a finished review: %+v, want only its end", got)
+	again := x.press(choice, "Calls")
+	if again.Replace == nil || hasButton(*again.Replace, "Calls") || !hasButton(*again.Replace, "Home") {
+		t.Fatalf("after the context was deleted: %+v, want the contexts left", again)
 	}
-	if steps := x.gtd.projectSteps[p]; len(steps) != 0 {
-		t.Errorf("a finished review added steps %v", steps)
+	wantText(t, *again.Replace, en(i18n.AskContext))
+	x.press(*again.Replace, "Home")
+	if steps := x.gtd.projectSteps[p]; !slices.Equal(steps, []string{"call the movers"}) {
+		t.Fatalf("steps = %v, want [call the movers]", steps)
 	}
-	if _, open := x.dialogs.m[u.ID]; open {
-		t.Error("the finished review's question is still open")
+}
+
+// A long "who" of a waiting item is shortened, so the step fits into one Telegram message.
+func TestReviewWaitingStepFitsOneMessage(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	x.gtd.put(gtd.ListWaiting, "parcel", gtd.Entry{WaitingFor: strings.Repeat("я", 4000), WaitingSince: x.h.now()})
+	r := last(x.reviewCmd())
+	for range 2 {
+		r = *x.press(r, en(i18n.NextButton)).Replace
+	}
+	wantText(t, r, "parcel")
+	if n := len(utf16.Encode([]rune(r.Text))); n > 4096 {
+		t.Fatalf("waiting step is %d UTF-16 units, Telegram allows 4096", n)
 	}
 }
 

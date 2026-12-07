@@ -41,7 +41,7 @@ type GTD interface {
 	CalendarUntil(ctx context.Context, userID uuid.UUID, until time.Time, page, size int) ([]gtd.Entry, bool, error)
 	Count(ctx context.Context, userID uuid.UUID, list gtd.List) (int, error)
 	ActiveProjectCount(ctx context.Context, userID uuid.UUID) (int, error)
-	AddProjectStep(ctx context.Context, userID, projectID uuid.UUID, content string, contextID uuid.UUID) error
+	AddProjectStep(ctx context.Context, userID, projectID, stepID uuid.UUID, content string, contextID uuid.UUID) error
 	CompleteProject(ctx context.Context, userID, projectID uuid.UUID) error
 	ReconsiderSomeday(ctx context.Context, userID, itemID uuid.UUID, to gtd.List) error
 	CompleteReview(ctx context.Context, userID, reviewID uuid.UUID) error

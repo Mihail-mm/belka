@@ -236,7 +236,7 @@ func entryLine(u identity.User, v view, e gtd.Entry, now time.Time, loc *time.Lo
 		}
 		return content
 	case viewWaiting:
-		return fmt.Sprintf(i18n.T(u.Locale, i18n.WaitingLine), content, e.WaitingFor, formatDate(e.WaitingSince, false, now, loc))
+		return fmt.Sprintf(i18n.T(u.Locale, i18n.WaitingLine), content, shorten(e.WaitingFor, maxListedContent), formatDate(e.WaitingSince, false, now, loc))
 	case viewCalendar:
 		line := formatDate(e.DueAt, !e.DueAllDay, now, loc) + " — " + content
 		if overdue(e, now, loc) {

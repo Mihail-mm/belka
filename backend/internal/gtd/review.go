@@ -40,16 +40,16 @@ func (s *Service) ActiveProjectCount(ctx context.Context, userID uuid.UUID) (int
 	return n, nil
 }
 
-// AddProjectStep adds a next action to an active project.
-// Returns ErrProjectNotFound or ErrContextNotFound if either is gone.
-func (s *Service) AddProjectStep(ctx context.Context, userID, projectID uuid.UUID, content string, contextID uuid.UUID) error {
+// AddProjectStep adds the next action stepID to an active project. Adding stepID again
+// (a repeated button press) changes nothing. Returns ErrProjectNotFound or
+// ErrContextNotFound if either is gone.
+func (s *Service) AddProjectStep(ctx context.Context, userID, projectID, stepID uuid.UUID, content string, contextID uuid.UUID) error {
 	content = strings.TrimSpace(content)
 	if content == "" {
 		return ErrEmptyContent
 	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		return err
+	if stepID == uuid.Nil {
+		return errors.New("add project step: no step ID")
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lockActiveProject(ctx, tx, userID, projectID); err != nil {
@@ -57,8 +57,9 @@ func (s *Service) AddProjectStep(ctx context.Context, userID, projectID uuid.UUI
 		}
 		_, err := tx.Exec(ctx, `
 			INSERT INTO items (id, user_id, list, content, source, project_id, context_id)
-			VALUES ($1, $2, 'next', $3, 'text', $4, $5)`,
-			id, userID, content, projectID, contextID)
+			VALUES ($1, $2, 'next', $3, 'text', $4, $5)
+			ON CONFLICT (id) DO NOTHING`,
+			stepID, userID, content, projectID, contextID)
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" { // foreign_key_violation: the context was deleted
 			return ErrContextNotFound
