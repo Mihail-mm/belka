@@ -14,12 +14,14 @@ import (
 	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
+	"github.com/Mihail-mm/belka/backend/internal/rituals"
 )
 
 // Identity finds and registers users.
 type Identity interface {
 	FindByTelegramID(ctx context.Context, telegramID int64) (identity.User, error)
 	RegisterTelegram(ctx context.Context, telegramID int64, locale i18n.Locale) (identity.User, error)
+	Unblock(ctx context.Context, userID uuid.UUID) error
 }
 
 // GTD captures, clarifies, lists and completes items.
@@ -42,6 +44,8 @@ type GTD interface {
 type Settings interface {
 	SetLocale(ctx context.Context, userID uuid.UUID, locale i18n.Locale) error
 	SetTimezone(ctx context.Context, userID uuid.UUID, timezone string) error
+	Rituals(ctx context.Context, userID uuid.UUID) (rituals.Schedule, error)
+	ChangeRituals(ctx context.Context, userID uuid.UUID, change func(*rituals.Schedule)) (rituals.Schedule, error)
 }
 
 // Dialogs stores per-user dialog state between messages.
@@ -190,6 +194,15 @@ func (h *Handlers) Prompted(ctx context.Context, telegramID int64, messageID int
 	return h.dialogs.Save(ctx, u.ID, d)
 }
 
+// Unblocked is called when the user unblocks the bot (or starts it again after blocking).
+func (h *Handlers) Unblocked(ctx context.Context, telegramID int64) error {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return err // an unregistered user has nothing to resume
+	}
+	return h.identity.Unblock(ctx, u.ID)
+}
+
 // Unsupported answers messages the bot cannot handle yet (voice, photos, ...).
 func (h *Handlers) Unsupported(ctx context.Context, telegramID int64) (Response, error) {
 	u, ok, err := h.user(ctx, telegramID)
@@ -203,6 +216,9 @@ func (h *Handlers) Unsupported(ctx context.Context, telegramID int64) (Response,
 func (h *Handlers) Callback(ctx context.Context, telegramID int64, data string) (Response, error) {
 	if locale, ok := strings.CutPrefix(data, languagePrefix); ok {
 		return h.chooseLanguage(ctx, telegramID, locale)
+	}
+	if data == processInboxData {
+		return h.Inbox(ctx, telegramID)
 	}
 	u, ok, err := h.user(ctx, telegramID)
 	if err != nil || !ok {

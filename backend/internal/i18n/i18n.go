@@ -106,6 +106,25 @@ const (
 	LanguageChanged     Key = "language_changed"
 	TimezoneChanged     Key = "timezone_changed" // format: timezone
 
+	// Rituals: settings and reminders.
+	SettingsDaily    Key = "settings_daily"  // format: DailyAt or RitualOff
+	SettingsWeekly   Key = "settings_weekly" // format: "<weekday>, <time>" or RitualOff
+	DailyAt          Key = "daily_at"        // format: time
+	RitualOff        Key = "ritual_off"
+	DailyButton      Key = "daily_button"
+	WeeklyButton     Key = "weekly_button"
+	ChooseDailyTime  Key = "choose_daily_time"
+	ChooseWeeklyTime Key = "choose_weekly_time"
+	OtherTimeButton  Key = "other_time_button"
+	TurnOffButton    Key = "turn_off_button"
+	TurnOnButton     Key = "turn_on_button"
+	AskTime          Key = "ask_time"
+	BadTime          Key = "bad_time"
+	DailyNudge       Key = "daily_nudge" // format: number of Inbox items
+	DailyNudgeEmpty  Key = "daily_nudge_empty"
+	ProcessButton    Key = "process_button"
+	WeeklyNudge      Key = "weekly_nudge"
+
 	// Command menu; list commands use the Dest* names.
 	CmdInbox  Key = "cmd_inbox"
 	CmdCancel Key = "cmd_cancel"
@@ -136,6 +155,18 @@ const (
 
 // LanguageNames are the labels of the language buttons.
 var LanguageNames = map[Locale]string{RU: "Русский", EN: "English"}
+
+// Weekdays and WeekdaysShort name the days of the week, indexed by time.Weekday (Sunday = 0).
+var (
+	Weekdays = map[Locale][7]string{
+		RU: {"воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"},
+		EN: {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"},
+	}
+	WeekdaysShort = map[Locale][7]string{
+		RU: {"Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"},
+		EN: {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"},
+	}
+)
 
 var catalog = map[Locale]map[Key]string{
 	RU: {
@@ -207,6 +238,23 @@ var catalog = map[Locale]map[Key]string{
 		BadTimezone:         "Не знаю такого часового пояса. Напишите в формате Регион/Город, например Europe/Moscow.",
 		LanguageChanged:     "✓ Язык: Русский",
 		TimezoneChanged:     "✓ Часовой пояс: %s",
+		SettingsDaily:       "Разбор входящих: %s",
+		SettingsWeekly:      "Еженедельный обзор: %s",
+		DailyAt:             "каждый день в %s",
+		RitualOff:           "выключен",
+		DailyButton:         "🧹 Разбор входящих",
+		WeeklyButton:        "🔍 Еженедельный обзор",
+		ChooseDailyTime:     "Когда напоминать разобрать входящие? Выберите час или нажмите «Другое время».",
+		ChooseWeeklyTime:    "Выберите день и час еженедельного обзора или нажмите «Другое время».",
+		OtherTimeButton:     "Другое время…",
+		TurnOffButton:       "🔕 Выключить",
+		TurnOnButton:        "🔔 Включить",
+		AskTime:             "Напишите время в формате ЧЧ:ММ, например 21:30.",
+		BadTime:             "Не понял время. Напишите в формате ЧЧ:ММ, например 21:30.",
+		DailyNudge:          "🧹 Пора разобрать входящие. Во входящих: %d.",
+		DailyNudgeEmpty:     "🧹 Входящие пусты — отлично! Если что-то крутится в голове, напишите мне.",
+		ProcessButton:       "Разобрать",
+		WeeklyNudge:         "🔍 Пора сделать еженедельный обзор.",
 		CmdInbox:            "Разобрать входящие",
 		CmdCancel:           "Остановить разбор",
 
@@ -288,6 +336,23 @@ var catalog = map[Locale]map[Key]string{
 		BadTimezone:         "I don't know this timezone. Type it as Region/City, for example Europe/London.",
 		LanguageChanged:     "✓ Language: English",
 		TimezoneChanged:     "✓ Timezone: %s",
+		SettingsDaily:       "Inbox processing: %s",
+		SettingsWeekly:      "Weekly review: %s",
+		DailyAt:             "every day at %s",
+		RitualOff:           "off",
+		DailyButton:         "🧹 Inbox processing",
+		WeeklyButton:        "🔍 Weekly review",
+		ChooseDailyTime:     "When should I remind you to process the inbox? Choose an hour or tap “Other time”.",
+		ChooseWeeklyTime:    "Choose the day and hour of your weekly review, or tap “Other time”.",
+		OtherTimeButton:     "Other time…",
+		TurnOffButton:       "🔕 Turn off",
+		TurnOnButton:        "🔔 Turn on",
+		AskTime:             "Type the time as HH:MM, for example 21:30.",
+		BadTime:             "I didn't get the time. Type it as HH:MM, for example 21:30.",
+		DailyNudge:          "🧹 Time to process your inbox. Items in it: %d.",
+		DailyNudgeEmpty:     "🧹 Your inbox is empty — well done! If something is on your mind, write it to me.",
+		ProcessButton:       "Process",
+		WeeklyNudge:         "🔍 Time for your weekly review.",
 		CmdInbox:            "Sort the inbox",
 		CmdCancel:           "Stop sorting",
 

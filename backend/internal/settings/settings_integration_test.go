@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
 	"github.com/Mihail-mm/belka/backend/internal/postgres/postgrestest"
+	"github.com/Mihail-mm/belka/backend/internal/rituals"
 )
 
 type wakes struct{ n int }
@@ -24,7 +26,7 @@ func (w *wakes) Wake() { w.n++ }
 
 func newUser(t *testing.T, pool *pgxpool.Pool) identity.User {
 	t.Helper()
-	u, err := identity.NewService(pool).RegisterTelegram(t.Context(), rand.Int64(), i18n.RU)
+	u, err := identity.NewService(pool, &wakes{}).RegisterTelegram(t.Context(), rand.Int64(), i18n.RU)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,9 +111,83 @@ func TestSetTimezoneMovesAllDayItems(t *testing.T) {
 	if w.n != 1 {
 		t.Errorf("scheduler woken %d times, want 1", w.n)
 	}
+	// Rituals keep their local time: the daily review is at 21:00 in Moscow now.
+	if got, want := pendingRitual(t, pool, u.ID, rituals.KindDaily), rituals.NextDaily(time.Now(), moscow, rituals.Clock{Hour: 21}); !got.Equal(want) {
+		t.Errorf("daily review at %v, want %v", got.In(moscow), want.In(moscow))
+	}
 
 	var tz string
 	if err := pool.QueryRow(t.Context(), `SELECT timezone FROM users WHERE id = $1`, u.ID).Scan(&tz); err != nil || tz != "Europe/Moscow" {
 		t.Fatalf("timezone = %q, %v", tz, err)
+	}
+}
+
+// pendingRitualOK returns the fire time of the user's pending ritual reminder of kind, ok == false if none.
+func pendingRitualOK(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, kind string) (time.Time, bool) {
+	t.Helper()
+	var at time.Time
+	err := pool.QueryRow(t.Context(),
+		`SELECT fire_at FROM reminders WHERE user_id = $1 AND kind = $2 AND sent_at IS NULL`, userID, kind,
+	).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at, true
+}
+
+func pendingRitual(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, kind string) time.Time {
+	t.Helper()
+	at, ok := pendingRitualOK(t, pool, userID, kind)
+	if !ok {
+		t.Fatalf("no pending %s", kind)
+	}
+	return at
+}
+
+func TestChangeRituals(t *testing.T) {
+	pool := postgrestest.Open(t)
+	u := newUser(t, pool)
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	w := &wakes{}
+	s := NewService(pool, w)
+
+	got, err := s.Rituals(t.Context(), u.ID)
+	want := rituals.Schedule{DailyOn: true, DailyAt: rituals.Clock{Hour: 21}, WeeklyOn: true, WeeklyDay: time.Sunday, WeeklyAt: rituals.Clock{Hour: 18}}
+	if err != nil || got != want {
+		t.Fatalf("Rituals = %+v, %v; want defaults %+v", got, err, want)
+	}
+
+	got, err = s.ChangeRituals(t.Context(), u.ID, func(r *rituals.Schedule) {
+		r.DailyOn = false
+		r.WeeklyDay, r.WeeklyAt = time.Friday, rituals.Clock{Hour: 9, Minute: 30}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.DailyOn, want.WeeklyDay, want.WeeklyAt = false, time.Friday, rituals.Clock{Hour: 9, Minute: 30}
+	if got != want {
+		t.Fatalf("ChangeRituals = %+v, want %+v", got, want)
+	}
+	if again, err := s.Rituals(t.Context(), u.ID); err != nil || again != want {
+		t.Fatalf("Rituals after change = %+v, %v; want %+v", again, err, want)
+	}
+	if _, ok := pendingRitualOK(t, pool, u.ID, rituals.KindDaily); ok {
+		t.Error("a disabled daily review is still scheduled")
+	}
+	if at, want := pendingRitual(t, pool, u.ID, rituals.KindWeekly), rituals.NextWeekly(time.Now(), tbilisi, time.Friday, rituals.Clock{Hour: 9, Minute: 30}); !at.Equal(want) {
+		t.Errorf("weekly review at %v, want %v", at.In(tbilisi), want.In(tbilisi))
+	}
+	if w.n != 1 {
+		t.Errorf("scheduler woken %d times, want 1", w.n)
+	}
+
+	if _, err := s.ChangeRituals(t.Context(), u.ID, func(r *rituals.Schedule) { r.DailyOn = true }); err != nil {
+		t.Fatal(err)
+	}
+	if at, want := pendingRitual(t, pool, u.ID, rituals.KindDaily), rituals.NextDaily(time.Now(), tbilisi, rituals.Clock{Hour: 21}); !at.Equal(want) {
+		t.Errorf("re-enabled daily review at %v, want %v", at.In(tbilisi), want.In(tbilisi))
 	}
 }

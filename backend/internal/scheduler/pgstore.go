@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
+	"github.com/Mihail-mm/belka/backend/internal/rituals"
 )
 
 // PGStore keeps reminders in Postgres.
@@ -23,15 +25,16 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 	return &PGStore{pool: pool}
 }
 
-// deliverable selects the reminders the scheduler sends: unsent item reminders of Telegram
-// users who have not blocked the bot. NextFireAt and Due must agree on it, or the scheduler
-// would wake up for a reminder it never gets.
+// deliverable selects the reminders the scheduler sends: unsent item and ritual reminders
+// of Telegram users who have not blocked the bot. NextFireAt and Due must agree on it, or
+// the scheduler would wake up for a reminder it never gets.
 const deliverable = `
 	FROM reminders r
 	JOIN users u ON u.id = r.user_id
 	JOIN user_identities ui ON ui.user_id = r.user_id AND ui.provider = 'telegram'
-	JOIN items i ON i.id = r.item_id AND i.user_id = r.user_id
-	WHERE r.sent_at IS NULL AND r.kind = 'item_due' AND u.bot_blocked_at IS NULL`
+	LEFT JOIN items i ON i.id = r.item_id AND i.user_id = r.user_id
+	WHERE r.sent_at IS NULL AND r.kind IN ('item_due', 'daily_review', 'weekly_review')
+	  AND u.bot_blocked_at IS NULL`
 
 // NextFireAt implements Store.
 func (s *PGStore) NextFireAt(ctx context.Context) (time.Time, bool, error) {
@@ -48,7 +51,12 @@ func (s *PGStore) NextFireAt(ctx context.Context) (time.Time, bool, error) {
 // Due implements Store.
 func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT r.id, ui.external_id, u.locale, u.timezone, i.id, i.content, i.due_at, i.due_all_day`+
+		SELECT r.id, r.kind, ui.external_id, u.locale, u.timezone,
+		       i.id, i.content, i.due_at, coalesce(i.due_all_day, false),
+		       CASE WHEN r.kind = 'daily_review' THEN
+		           (SELECT count(*) FROM items x
+		            WHERE x.user_id = r.user_id AND x.list = 'inbox' AND x.completed_at IS NULL)
+		       ELSE 0 END`+
 		deliverable+` AND r.fire_at <= $1
 		ORDER BY r.fire_at, r.id
 		LIMIT $2`, now, limit)
@@ -60,9 +68,16 @@ func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder
 			r          Reminder
 			telegramID string
 			locale     string
+			itemID     *uuid.UUID
+			content    *string
+			dueAt      *time.Time
 		)
-		if err := row.Scan(&r.ID, &telegramID, &locale, &r.Timezone, &r.ItemID, &r.ItemContent, &r.DueAt, &r.DueAllDay); err != nil {
+		if err := row.Scan(&r.ID, &r.Kind, &telegramID, &locale, &r.Timezone,
+			&itemID, &content, &dueAt, &r.DueAllDay, &r.InboxCount); err != nil {
 			return Reminder{}, err
+		}
+		if itemID != nil {
+			r.ItemID, r.ItemContent, r.DueAt = *itemID, *content, *dueAt
 		}
 		r.Locale = i18n.Locale(locale)
 		id, err := strconv.ParseInt(telegramID, 10, 64)
@@ -80,10 +95,27 @@ func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder
 
 // MarkSent implements Store.
 func (s *PGStore) MarkSent(ctx context.Context, id uuid.UUID) error {
-	if _, err := s.pool.Exec(ctx, `UPDATE reminders SET sent_at = now() WHERE id = $1`, id); err != nil {
-		return fmt.Errorf("mark reminder sent: %w", err)
-	}
-	return nil
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var (
+			userID uuid.UUID
+			kind   string
+		)
+		err := tx.QueryRow(ctx, `
+			UPDATE reminders SET sent_at = now()
+			WHERE id = $1 AND sent_at IS NULL
+			RETURNING user_id, kind`, id,
+		).Scan(&userID, &kind)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // replaced meanwhile (settings changed): the new one is pending
+		}
+		if err != nil {
+			return fmt.Errorf("mark reminder sent: %w", err)
+		}
+		if kind == rituals.KindDaily || kind == rituals.KindWeekly {
+			return rituals.RescheduleKind(ctx, tx, userID, kind, time.Now())
+		}
+		return nil
+	})
 }
 
 // MarkBlocked implements Store.

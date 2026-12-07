@@ -5,6 +5,7 @@ package scheduler
 import (
 	"context"
 	"math/rand/v2"
+	"strconv"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
 	"github.com/Mihail-mm/belka/backend/internal/postgres/postgrestest"
+	"github.com/Mihail-mm/belka/backend/internal/rituals"
 )
 
 type noWake struct{}
@@ -27,7 +29,7 @@ func calendarItem(t *testing.T, pool *pgxpool.Pool, due time.Time) (telegramID i
 	t.Helper()
 	ctx := t.Context()
 	telegramID = rand.Int64()
-	u, err := identity.NewService(pool).RegisterTelegram(ctx, telegramID, i18n.RU)
+	u, err := identity.NewService(pool, noWake{}).RegisterTelegram(ctx, telegramID, i18n.RU)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,5 +130,93 @@ func TestPGStoreMarkBlockedSkipsTheUser(t *testing.T) {
 	}
 	if _, ok := dueFor(t, s, itemID); ok {
 		t.Fatal("a reminder of a user who blocked the bot is due")
+	}
+}
+
+// dueRituals returns the user's due ritual reminders by kind.
+func dueRituals(t *testing.T, s *PGStore, telegramID int64) map[string]Reminder {
+	t.Helper()
+	due, err := s.Due(t.Context(), time.Now(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Reminder{}
+	for _, r := range due {
+		if r.TelegramID == telegramID && r.Kind != KindItemDue {
+			got[r.Kind] = r
+		}
+	}
+	return got
+}
+
+func pendingRitual(t *testing.T, pool *pgxpool.Pool, telegramID int64, kind string) time.Time {
+	t.Helper()
+	var at time.Time
+	if err := pool.QueryRow(t.Context(), `
+		SELECT r.fire_at FROM reminders r
+		JOIN user_identities ui ON ui.user_id = r.user_id AND ui.provider = 'telegram'
+		WHERE ui.external_id = $1 AND r.kind = $2 AND r.sent_at IS NULL`, strconv.FormatInt(telegramID, 10), kind,
+	).Scan(&at); err != nil {
+		t.Fatalf("pending %s: %v", kind, err)
+	}
+	return at
+}
+
+// Both rituals due at once are both delivered: sending one schedules its own next
+// occurrence and leaves the other pending.
+func TestPGStoreRitualsAreRescheduledWhenSent(t *testing.T) {
+	pool := postgrestest.Open(t)
+	s := NewPGStore(pool)
+	telegramID, _ := calendarItem(t, pool, time.Now().Add(time.Hour)) // the calendar item is not in the Inbox
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	if _, err := pool.Exec(t.Context(), `
+		UPDATE reminders r SET fire_at = now() - interval '1 minute'
+		FROM user_identities ui
+		WHERE ui.user_id = r.user_id AND ui.provider = 'telegram' AND ui.external_id = $1
+		  AND r.kind IN ('daily_review', 'weekly_review')`, strconv.FormatInt(telegramID, 10),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO items (id, user_id, list, content, source)
+		SELECT gen_random_uuid(), user_id, 'inbox', 'x', 'text' FROM user_identities
+		WHERE provider = 'telegram' AND external_id = $1`, strconv.FormatInt(telegramID, 10),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	due := dueRituals(t, s, telegramID)
+	daily, weekly := due[rituals.KindDaily], due[rituals.KindWeekly]
+	if len(due) != 2 {
+		t.Fatalf("due rituals = %+v, want daily and weekly", due)
+	}
+	if daily.InboxCount != 1 || daily.Locale != i18n.RU || daily.Timezone != "Asia/Tbilisi" || daily.ItemID != uuid.Nil {
+		t.Fatalf("daily reminder = %+v, want 1 item in the Inbox", daily)
+	}
+
+	if err := s.MarkSent(t.Context(), daily.ID); err != nil {
+		t.Fatal(err)
+	}
+	sentAt := time.Now()
+	if got, want := pendingRitual(t, pool, telegramID, rituals.KindDaily), rituals.NextDaily(sentAt, tbilisi, rituals.Clock{Hour: 21}); !got.Equal(want) {
+		t.Errorf("next daily = %v, want %v", got.In(tbilisi), want.In(tbilisi))
+	}
+	if _, ok := dueRituals(t, s, telegramID)[rituals.KindWeekly]; !ok {
+		t.Fatal("sending the daily review dropped the due weekly review")
+	}
+
+	if err := s.MarkSent(t.Context(), weekly.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := pendingRitual(t, pool, telegramID, rituals.KindWeekly), rituals.NextWeekly(time.Now(), tbilisi, time.Sunday, rituals.Clock{Hour: 18}); !got.Equal(want) {
+		t.Errorf("next weekly = %v, want %v", got.In(tbilisi), want.In(tbilisi))
+	}
+	if left := dueRituals(t, s, telegramID); len(left) != 0 {
+		t.Fatalf("still due after sending: %+v", left)
+	}
+
+	// A reminder replaced meanwhile (the user changed the time) is already gone.
+	if err := s.MarkSent(t.Context(), daily.ID); err != nil {
+		t.Fatalf("MarkSent of a sent ritual: %v", err)
 	}
 }

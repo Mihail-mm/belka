@@ -20,7 +20,7 @@ import (
 // newUser registers a fresh user (with default contexts) and removes it after the test.
 func newUser(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 	t.Helper()
-	u, err := identity.NewService(pool).RegisterTelegram(t.Context(), rand.Int64(), i18n.EN)
+	u, err := identity.NewService(pool, &wakes{}).RegisterTelegram(t.Context(), rand.Int64(), i18n.EN)
 	if err != nil {
 		t.Fatal(err)
 	}

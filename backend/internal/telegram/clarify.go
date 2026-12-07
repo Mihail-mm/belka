@@ -204,6 +204,10 @@ func (h *Handlers) answerInput(ctx context.Context, u identity.User, d Dialog, t
 		return h.answerContextName(ctx, u, d, text)
 	case stepTimezone:
 		return h.answerTimezone(ctx, u, text)
+	case stepDailyTime:
+		return h.answerRitualTime(ctx, u, dailyRitual, text)
+	case stepWeeklyTime:
+		return h.answerRitualTime(ctx, u, weeklyRitual, text)
 	}
 	item, open, err := h.openInboxItem(ctx, u, d.ItemID)
 	if err != nil || !open {

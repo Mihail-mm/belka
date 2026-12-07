@@ -19,15 +19,22 @@ import (
 
 // Reminder is a due reminder with what is needed to deliver it.
 type Reminder struct {
-	ID          uuid.UUID
-	TelegramID  int64
-	Locale      i18n.Locale
-	Timezone    string
+	ID         uuid.UUID
+	Kind       string // "item_due", rituals.KindDaily or rituals.KindWeekly
+	TelegramID int64
+	Locale     i18n.Locale
+	Timezone   string
+	// Of an "item_due" reminder: the calendar item.
 	ItemID      uuid.UUID
 	ItemContent string
 	DueAt       time.Time
 	DueAllDay   bool
+	// Of a daily review: the number of items in the Inbox.
+	InboxCount int
 }
+
+// KindItemDue is the reminder of a calendar item.
+const KindItemDue = "item_due"
 
 // ErrRecipientGone is returned by a Notifier when the user blocked the bot.
 var ErrRecipientGone = errors.New("recipient blocked the bot")
@@ -43,6 +50,7 @@ type Store interface {
 	NextFireAt(ctx context.Context) (at time.Time, ok bool, err error)
 	// Due returns up to limit unsent reminders due at now, oldest first.
 	Due(ctx context.Context, now time.Time, limit int) ([]Reminder, error)
+	// MarkSent marks the reminder sent; for a ritual it also schedules the next occurrence.
 	MarkSent(ctx context.Context, id uuid.UUID) error
 	// MarkBlocked marks the reminder sent and its user as having blocked the bot.
 	MarkBlocked(ctx context.Context, id uuid.UUID) error

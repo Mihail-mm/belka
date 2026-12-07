@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
+	"github.com/Mihail-mm/belka/backend/internal/rituals"
 	"github.com/Mihail-mm/belka/backend/internal/settings"
 )
 
@@ -18,6 +20,9 @@ import (
 //	"set:lang"        choose a language; "set:lang:<locale>" sets it
 //	"set:tz"          choose a timezone; "set:tz:<IANA name>" sets it
 //	"set:tzx"         ask to type a timezone (reply)
+//	"set:dl"          daily inbox processing: "set:dl:<HH:MM>" sets the time (and turns it on),
+//	                  "set:dl:on", "set:dl:off"; "set:dlx" asks to type the time (reply)
+//	"set:wk"          weekly review: the same verbs as "dl", and "set:wd:<0-6>" sets the day (Sunday = 0)
 const settingsPrefix = "set:"
 
 // popularTimezones are offered as buttons; any other IANA name can be typed.
@@ -30,33 +35,90 @@ var popularTimezones = []string{
 	"Europe/London", "UTC",
 }
 
-// Settings shows the user's language and timezone.
+// ritualHours are offered as buttons for ritual times; any other time can be typed.
+const (
+	firstRitualHour = 6
+	lastRitualHour  = 23
+	hoursPerRow     = 6
+)
+
+// weekOrder is the order of the day buttons: the week starts on Monday.
+var weekOrder = []time.Weekday{
+	time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday, time.Sunday,
+}
+
+// ritual is one of the two rituals in the settings: its verb in callback data,
+// how to read and change it in the schedule, and its texts.
+type ritual struct {
+	verb   string // "dl" or "wk"
+	step   inputStep
+	title  i18n.Key
+	choose i18n.Key
+	on     func(*rituals.Schedule) *bool
+	at     func(*rituals.Schedule) *rituals.Clock
+}
+
+var (
+	dailyRitual = ritual{
+		verb: "dl", step: stepDailyTime, title: i18n.SettingsDaily, choose: i18n.ChooseDailyTime,
+		on: func(s *rituals.Schedule) *bool { return &s.DailyOn },
+		at: func(s *rituals.Schedule) *rituals.Clock { return &s.DailyAt },
+	}
+	weeklyRitual = ritual{
+		verb: "wk", step: stepWeeklyTime, title: i18n.SettingsWeekly, choose: i18n.ChooseWeeklyTime,
+		on: func(s *rituals.Schedule) *bool { return &s.WeeklyOn },
+		at: func(s *rituals.Schedule) *rituals.Clock { return &s.WeeklyAt },
+	}
+)
+
+// describe is the ritual's line in the settings: "<title>: <when>".
+func (r ritual) describe(l i18n.Locale, s rituals.Schedule) string {
+	when := i18n.T(l, i18n.RitualOff)
+	switch {
+	case !*r.on(&s):
+	case r.verb == dailyRitual.verb:
+		when = fmt.Sprintf(i18n.T(l, i18n.DailyAt), s.DailyAt)
+	default:
+		when = i18n.Weekdays[l][s.WeeklyDay] + ", " + s.WeeklyAt.String()
+	}
+	return fmt.Sprintf(i18n.T(l, r.title), when)
+}
+
+// Settings shows the user's language, timezone and rituals.
 func (h *Handlers) Settings(ctx context.Context, telegramID int64) (Response, error) {
 	u, ok, err := h.user(ctx, telegramID)
 	if err != nil || !ok {
 		return startFirst(err)
 	}
-	r, err := h.settingsView(u, "")
+	r, err := h.settingsView(ctx, u, "")
 	if err != nil {
 		return Response{}, err
 	}
 	return send(r), nil
 }
 
-func (h *Handlers) settingsView(u identity.User, notice string) (Reply, error) {
+func (h *Handlers) settingsView(ctx context.Context, u identity.User, notice string) (Reply, error) {
 	loc, err := time.LoadLocation(u.Timezone)
 	if err != nil {
 		return Reply{}, fmt.Errorf("load timezone %q: %w", u.Timezone, err)
 	}
+	sched, err := h.settings.Rituals(ctx, u.ID)
+	if err != nil {
+		return Reply{}, err
+	}
 	text := i18n.T(u.Locale, i18n.SettingsTitle) + "\n\n" +
 		fmt.Sprintf(i18n.T(u.Locale, i18n.SettingsLanguage), i18n.LanguageNames[u.Locale]) + "\n" +
-		fmt.Sprintf(i18n.T(u.Locale, i18n.SettingsTimezone), u.Timezone, h.now().In(loc).Format("15:04"))
+		fmt.Sprintf(i18n.T(u.Locale, i18n.SettingsTimezone), u.Timezone, h.now().In(loc).Format("15:04")) + "\n" +
+		dailyRitual.describe(u.Locale, sched) + "\n" +
+		weeklyRitual.describe(u.Locale, sched)
 	if notice != "" {
 		text = notice + "\n\n" + text
 	}
 	return Reply{Text: text, Keyboard: [][]Button{
 		{{Text: i18n.T(u.Locale, i18n.LanguageButton), Data: settingsPrefix + "lang"}},
 		{{Text: i18n.T(u.Locale, i18n.TimezoneButton), Data: settingsPrefix + "tz"}},
+		{{Text: i18n.T(u.Locale, i18n.DailyButton), Data: settingsPrefix + dailyRitual.verb}},
+		{{Text: i18n.T(u.Locale, i18n.WeeklyButton), Data: settingsPrefix + weeklyRitual.verb}},
 	}}, nil
 }
 
@@ -66,7 +128,7 @@ func (h *Handlers) changeSettings(ctx context.Context, u identity.User, data str
 	back := []Button{{Text: i18n.T(u.Locale, i18n.BackButton), Data: settingsPrefix + "ls"}}
 	switch {
 	case verb == "ls":
-		return h.replaceSettingsView(u, "")
+		return h.replaceSettingsView(ctx, u, "")
 	case verb == "lang" && arg == "":
 		row := make([]Button, 0, len(i18n.Locales))
 		for _, l := range i18n.Locales {
@@ -83,7 +145,7 @@ func (h *Handlers) changeSettings(ctx context.Context, u identity.User, data str
 			return Response{}, err
 		}
 		u.Locale = locale
-		return h.replaceSettingsView(u, i18n.T(u.Locale, i18n.LanguageChanged))
+		return h.replaceSettingsView(ctx, u, i18n.T(u.Locale, i18n.LanguageChanged))
 	case verb == "tz" && arg == "":
 		var rows [][]Button
 		for i, tz := range popularTimezones {
@@ -100,19 +162,121 @@ func (h *Handlers) changeSettings(ctx context.Context, u identity.User, data str
 			return Response{}, err // the buttons only offer known timezones
 		}
 		u.Timezone = arg
-		return h.replaceSettingsView(u, fmt.Sprintf(i18n.T(u.Locale, i18n.TimezoneChanged), arg))
+		return h.replaceSettingsView(ctx, u, fmt.Sprintf(i18n.T(u.Locale, i18n.TimezoneChanged), arg))
 	case verb == "tzx":
 		if err := h.dialogs.Save(ctx, u.ID, Dialog{Step: stepTimezone}); err != nil {
 			return Response{}, err
 		}
 		return send(promptFor(u, i18n.AskTimezone)), nil
+	case verb == dailyRitual.verb:
+		return h.changeRitual(ctx, u, dailyRitual, arg)
+	case verb == weeklyRitual.verb:
+		return h.changeRitual(ctx, u, weeklyRitual, arg)
+	case verb == "wd":
+		day, err := strconv.Atoi(arg)
+		if err != nil || day < 0 || day > 6 {
+			return Response{}, fmt.Errorf("bad weekday in %q", data)
+		}
+		return h.replaceRitualView(ctx, u, weeklyRitual, func(s *rituals.Schedule) {
+			s.WeeklyDay, s.WeeklyOn = time.Weekday(day), true
+		})
+	case verb == dailyRitual.verb+"x" || verb == weeklyRitual.verb+"x":
+		step := dailyRitual.step
+		if verb == weeklyRitual.verb+"x" {
+			step = weeklyRitual.step
+		}
+		if err := h.dialogs.Save(ctx, u.ID, Dialog{Step: step}); err != nil {
+			return Response{}, err
+		}
+		return send(promptFor(u, i18n.AskTime)), nil
 	default:
 		return Response{}, fmt.Errorf("unknown settings callback %q", data)
 	}
 }
 
-func (h *Handlers) replaceSettingsView(u identity.User, notice string) (Response, error) {
-	r, err := h.settingsView(u, notice)
+// changeRitual shows a ritual's screen (arg == ""), turns it on or off, or sets its time.
+func (h *Handlers) changeRitual(ctx context.Context, u identity.User, r ritual, arg string) (Response, error) {
+	switch arg {
+	case "":
+		return h.replaceRitualView(ctx, u, r, nil)
+	case "on", "off":
+		return h.replaceRitualView(ctx, u, r, func(s *rituals.Schedule) { *r.on(s) = arg == "on" })
+	}
+	at, err := rituals.ParseClock(arg)
+	if err != nil {
+		return Response{}, fmt.Errorf("ritual time %q: %w", arg, err) // the buttons only offer valid times
+	}
+	return h.replaceRitualView(ctx, u, r, func(s *rituals.Schedule) { *r.at(s), *r.on(s) = at, true })
+}
+
+// replaceRitualView applies change (if any) and shows the ritual's screen in place of the pressed one.
+func (h *Handlers) replaceRitualView(ctx context.Context, u identity.User, r ritual, change func(*rituals.Schedule)) (Response, error) {
+	view, err := h.ritualView(ctx, u, r, change)
+	if err != nil {
+		return Response{}, err
+	}
+	return Response{Replace: &view}, nil
+}
+
+// ritualView applies change (if any) and renders the ritual's screen: its current
+// setting, the day buttons (weekly), the hour buttons, typing another time, on/off.
+func (h *Handlers) ritualView(ctx context.Context, u identity.User, r ritual, change func(*rituals.Schedule)) (Reply, error) {
+	var (
+		sched rituals.Schedule
+		err   error
+	)
+	if change == nil {
+		sched, err = h.settings.Rituals(ctx, u.ID)
+	} else {
+		sched, err = h.settings.ChangeRituals(ctx, u.ID, change)
+	}
+	if err != nil {
+		return Reply{}, err
+	}
+	on, at := *r.on(&sched), *r.at(&sched)
+	mark := func(selected bool, label string) string {
+		if selected && on {
+			return "•" + label
+		}
+		return label
+	}
+
+	var rows [][]Button
+	if r.verb == weeklyRitual.verb {
+		row := make([]Button, 0, len(weekOrder))
+		for _, d := range weekOrder {
+			row = append(row, Button{
+				Text: mark(d == sched.WeeklyDay, i18n.WeekdaysShort[u.Locale][d]),
+				Data: settingsPrefix + "wd:" + strconv.Itoa(int(d)),
+			})
+		}
+		rows = append(rows, row)
+	}
+	for hour := firstRitualHour; hour <= lastRitualHour; hour++ {
+		if (hour-firstRitualHour)%hoursPerRow == 0 {
+			rows = append(rows, nil)
+		}
+		c := rituals.Clock{Hour: hour}
+		rows[len(rows)-1] = append(rows[len(rows)-1], Button{
+			Text: mark(c == at, c.String()),
+			Data: settingsPrefix + r.verb + ":" + c.String(),
+		})
+	}
+	toggle := Button{Text: i18n.T(u.Locale, i18n.TurnOffButton), Data: settingsPrefix + r.verb + ":off"}
+	if !on {
+		toggle = Button{Text: i18n.T(u.Locale, i18n.TurnOnButton), Data: settingsPrefix + r.verb + ":on"}
+	}
+	rows = append(rows,
+		[]Button{{Text: i18n.T(u.Locale, i18n.OtherTimeButton), Data: settingsPrefix + r.verb + "x"}},
+		[]Button{toggle},
+		[]Button{{Text: i18n.T(u.Locale, i18n.BackButton), Data: settingsPrefix + "ls"}},
+	)
+	text := r.describe(u.Locale, sched) + "\n\n" + i18n.T(u.Locale, r.choose)
+	return Reply{Text: text, Keyboard: rows}, nil
+}
+
+func (h *Handlers) replaceSettingsView(ctx context.Context, u identity.User, notice string) (Response, error) {
+	r, err := h.settingsView(ctx, u, notice)
 	if err != nil {
 		return Response{}, err
 	}
@@ -132,9 +296,28 @@ func (h *Handlers) answerTimezone(ctx context.Context, u identity.User, name str
 		return Response{}, err
 	}
 	u.Timezone = name
-	r, err := h.settingsView(u, fmt.Sprintf(i18n.T(u.Locale, i18n.TimezoneChanged), name))
+	r, err := h.settingsView(ctx, u, fmt.Sprintf(i18n.T(u.Locale, i18n.TimezoneChanged), name))
 	if err != nil {
 		return Response{}, err
 	}
 	return send(r), nil
+}
+
+// answerRitualTime sets the time of a ritual the user replied with and shows its screen.
+func (h *Handlers) answerRitualTime(ctx context.Context, u identity.User, r ritual, text string) (Response, error) {
+	at, err := rituals.ParseClock(text)
+	if errors.Is(err, rituals.ErrBadClock) {
+		return send(promptFor(u, i18n.BadTime)), nil // the dialog goes on: ask again
+	}
+	if err != nil {
+		return Response{}, err
+	}
+	if err := h.dialogs.Clear(ctx, u.ID); err != nil {
+		return Response{}, err
+	}
+	view, err := h.ritualView(ctx, u, r, func(s *rituals.Schedule) { *r.at(s), *r.on(s) = at, true })
+	if err != nil {
+		return Response{}, err
+	}
+	return send(view), nil
 }

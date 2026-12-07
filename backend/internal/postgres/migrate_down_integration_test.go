@@ -8,16 +8,20 @@ import (
 	"math/rand/v2"
 	"os"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
+	"github.com/Mihail-mm/belka/backend/internal/rituals"
 	"github.com/Mihail-mm/belka/backend/migrations"
 )
 
-// Rolling back 00002 must work after a context was deleted: completed next actions
-// without a context have to satisfy the restored CHECK of 00001.
-func TestRollbackContextDeletionAfterContextWasDeleted(t *testing.T) {
+// freshSchema returns a pool on a new empty schema and a goose provider over it.
+func freshSchema(t *testing.T) (*pgxpool.Pool, *goose.Provider) {
+	t.Helper()
 	url := os.Getenv("BELKA_TEST_DATABASE_URL")
 	if url == "" {
 		t.Fatal("BELKA_TEST_DATABASE_URL is required for integration tests")
@@ -28,7 +32,7 @@ func TestRollbackContextDeletionAfterContextWasDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(admin.Close)
-	schema := fmt.Sprintf("rollback_%d", rand.Uint32())
+	schema := fmt.Sprintf("migrate_%d", rand.Uint32())
 	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +43,79 @@ func TestRollbackContextDeletionAfterContextWasDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	db := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { _ = db.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pool, provider
+}
+
+// Users registered before 00003 get their rituals at the next default times
+// (daily 21:00, weekly Sunday 18:00 local); rolling back removes them.
+func TestRitualsMigrationSchedulesExistingUsers(t *testing.T) {
+	pool, provider := freshSchema(t)
+	ctx := t.Context()
+	if _, err := provider.UpTo(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, locale, timezone) VALUES
+			('00000000-0000-7000-8000-000000000001', 'en', 'Asia/Tbilisi'),
+			('00000000-0000-7000-8000-000000000002', 'en', 'America/New_York');
+		INSERT INTO user_settings (user_id) VALUES
+			('00000000-0000-7000-8000-000000000001'), ('00000000-0000-7000-8000-000000000002');
+		UPDATE users SET bot_blocked_at = now() WHERE id = '00000000-0000-7000-8000-000000000002';`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 3); err != nil {
+		t.Fatal(err)
+	}
+	migratedAt := time.Now()
+
+	rows, err := pool.Query(ctx, `SELECT user_id::text, kind, fire_at FROM reminders ORDER BY kind`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type ritual struct { // fields exported for pgx.RowToStructByPos
+		User, Kind string
+		At         time.Time
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ritual])
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	const user = "00000000-0000-7000-8000-000000000001" // the user who blocked the bot gets none
+	want := []ritual{
+		{user, rituals.KindDaily, rituals.NextDaily(migratedAt, tbilisi, rituals.Clock{Hour: 21})},
+		{user, rituals.KindWeekly, rituals.NextWeekly(migratedAt, tbilisi, time.Sunday, rituals.Clock{Hour: 18})},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("rituals = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i].User != want[i].User || got[i].Kind != want[i].Kind || !got[i].At.Equal(want[i].At) {
+			t.Errorf("ritual %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	if _, err := provider.DownTo(ctx, 2); err != nil {
+		t.Fatalf("roll back to 00002: %v", err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM reminders`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("reminders after rollback = %d, %v; want 0", left, err)
+	}
+}
+
+// Rolling back 00002 must work after a context was deleted: completed next actions
+// without a context have to satisfy the restored CHECK of 00001.
+func TestRollbackContextDeletionAfterContextWasDeleted(t *testing.T) {
+	pool, provider := freshSchema(t)
+	ctx := t.Context()
 	if err := Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -57,12 +134,6 @@ func TestRollbackContextDeletionAfterContextWasDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db := stdlib.OpenDBFromPool(pool)
-	t.Cleanup(func() { _ = db.Close() })
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := provider.DownTo(ctx, 1); err != nil {
 		t.Fatalf("roll back to 00001: %v", err)
 	}
