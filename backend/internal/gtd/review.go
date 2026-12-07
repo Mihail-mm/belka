@@ -142,6 +142,17 @@ func (s *Service) CompleteReview(ctx context.Context, userID, reviewID uuid.UUID
 	return nil
 }
 
+// ReviewFinished reports whether the weekly review reviewID is recorded as finished.
+func (s *Service) ReviewFinished(ctx context.Context, userID, reviewID uuid.UUID) (bool, error) {
+	var finished bool
+	if err := s.pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM reviews WHERE id = $1 AND user_id = $2)`, reviewID, userID,
+	).Scan(&finished); err != nil {
+		return false, fmt.Errorf("check review: %w", err)
+	}
+	return finished, nil
+}
+
 // LastReview returns when the last weekly review was finished; ok is false if never.
 func (s *Service) LastReview(ctx context.Context, userID uuid.UUID) (at time.Time, ok bool, err error) {
 	var last *time.Time

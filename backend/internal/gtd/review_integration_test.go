@@ -154,6 +154,9 @@ func TestReviewsAreRecordedOnce(t *testing.T) {
 	}
 
 	first, second := uuid.New(), uuid.New()
+	if finished, err := s.ReviewFinished(t.Context(), user, first); err != nil || finished {
+		t.Fatalf("ReviewFinished before finishing = %v, %v; want false", finished, err)
+	}
 	for _, id := range []uuid.UUID{first, first, second, second} { // each one pressed twice
 		if err := s.CompleteReview(t.Context(), user, id); err != nil {
 			t.Fatal(err)
@@ -161,6 +164,12 @@ func TestReviewsAreRecordedOnce(t *testing.T) {
 	}
 	if n := count(); n != 2 {
 		t.Fatalf("reviews = %d, want 2", n)
+	}
+	if finished, err := s.ReviewFinished(t.Context(), user, first); err != nil || !finished {
+		t.Fatalf("ReviewFinished after finishing = %v, %v; want true", finished, err)
+	}
+	if finished, err := s.ReviewFinished(t.Context(), newUser(t, pool), first); err != nil || finished {
+		t.Fatalf("another user's ReviewFinished = %v, %v; want false", finished, err)
 	}
 	at, ok, err := s.LastReview(t.Context(), user)
 	if err != nil || !ok || time.Since(at) > time.Minute {

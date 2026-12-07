@@ -298,6 +298,10 @@ func (f *fakeGTD) CompleteReview(_ context.Context, _, reviewID uuid.UUID) error
 	return nil
 }
 
+func (f *fakeGTD) ReviewFinished(_ context.Context, _, reviewID uuid.UUID) (bool, error) {
+	return slices.Contains(f.reviewIDs, reviewID), nil
+}
+
 func (f *fakeGTD) LastReview(context.Context, uuid.UUID) (time.Time, bool, error) {
 	if len(f.reviews) == 0 {
 		return time.Time{}, false, nil

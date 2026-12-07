@@ -228,6 +228,73 @@ func TestStaleButtonDoesNotRecordTheReviewTwice(t *testing.T) {
 	}
 }
 
+// A review goes on in two messages once a project's next step is added: the project is shown
+// again in a new one. When the review is finished in one, the other's buttons change nothing.
+func TestFinishedReviewButtonsChangeNothing(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	move, garden := uuid.New(), uuid.New()
+	x.gtd.projects = []gtd.ProjectSummary{{ID: move, Title: "move"}, {ID: garden, Title: "garden"}}
+	kite := x.gtd.put(gtd.ListSomeday, "kite", gtd.Entry{})
+	old := last(x.reviewCmd())
+	for range 2 {
+		old = *x.press(old, en(i18n.NextButton)).Replace
+	}
+	x.press(old, en(i18n.AddStepButton))
+	r := *x.press(last(x.answer("call the movers")), "Calls").Replace
+	wantText(t, r, "(1 of 2) move")
+	old = *x.press(old, en(i18n.NextButton)).Replace
+	wantText(t, old, "(2 of 2) garden")
+
+	r = *x.press(r, en(i18n.SkipStepButton)).Replace
+	wantText(t, *x.press(r, en(i18n.SkipStepButton)).Replace, en(i18n.ReviewDone))
+
+	for _, label := range []string{en(i18n.ProjectDoneButton), en(i18n.AddStepButton), en(i18n.SkipStepButton)} {
+		got := x.press(old, label)
+		if got.Replace == nil || !strings.Contains(got.Replace.Text, en(i18n.ReviewDone)) || len(got.Replace.Keyboard) > 0 || len(got.Send) > 0 {
+			t.Errorf("%q of a finished review: %+v, want only its end", label, got)
+		}
+	}
+	if _, err := x.gtd.project(garden); err != nil {
+		t.Error("a finished review completed a project")
+	}
+	if _, open := x.dialogs.m[u.ID]; open {
+		t.Error("a finished review asked for a next step")
+	}
+	if x.gtd.items[kite].List != gtd.ListSomeday {
+		t.Error("a finished review moved a someday item")
+	}
+	if len(x.gtd.reviews) != 1 {
+		t.Errorf("reviews recorded: %d, want 1", len(x.gtd.reviews))
+	}
+}
+
+// A next step typed for a finished review is not added: its context buttons show the review's end.
+func TestFinishedReviewContextButtonChangesNothing(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	p := uuid.New()
+	x.gtd.projects = []gtd.ProjectSummary{{ID: p, Title: "move"}}
+	r := last(x.reviewCmd())
+	for range 2 {
+		r = *x.press(r, en(i18n.NextButton)).Replace
+	}
+	x.press(r, en(i18n.AddStepButton))
+	choice := last(x.answer("call the movers"))
+	wantText(t, *x.press(r, en(i18n.SkipStepButton)).Replace, en(i18n.ReviewDone))
+
+	got := x.press(choice, "Calls")
+	if got.Replace == nil || !strings.Contains(got.Replace.Text, en(i18n.ReviewDone)) || len(got.Replace.Keyboard) > 0 {
+		t.Errorf("context button of a finished review: %+v, want only its end", got)
+	}
+	if steps := x.gtd.projectSteps[p]; len(steps) != 0 {
+		t.Errorf("a finished review added steps %v", steps)
+	}
+	if _, open := x.dialogs.m[u.ID]; open {
+		t.Error("the finished review's question is still open")
+	}
+}
+
 // A context button of an earlier next-step question does not add the step typed for another project.
 func TestReviewStaleContextButtonOfAnotherProject(t *testing.T) {
 	x := newHarness(t)

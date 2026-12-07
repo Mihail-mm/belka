@@ -45,6 +45,7 @@ type GTD interface {
 	CompleteProject(ctx context.Context, userID, projectID uuid.UUID) error
 	ReconsiderSomeday(ctx context.Context, userID, itemID uuid.UUID, to gtd.List) error
 	CompleteReview(ctx context.Context, userID, reviewID uuid.UUID) error
+	ReviewFinished(ctx context.Context, userID, reviewID uuid.UUID) (bool, error)
 	LastReview(ctx context.Context, userID uuid.UUID) (at time.Time, ok bool, err error)
 }
 

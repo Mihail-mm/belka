@@ -25,7 +25,8 @@ import (
 //	"rx:<context>:<project>"              add the typed next step to the project in that context
 //
 // <review> is the review's ID, chosen when it starts; finishing records the review with
-// this ID once, however often a (stale) button is pressed.
+// this ID. Once it is recorded, the review's buttons change nothing and show its end:
+// it may go on in two messages (a project is shown again after its next step is added).
 //
 // Steps and their acts: "i" inbox, "c" calendar (n is its page), "w" waiting ("d" received),
 // "p" projects ("a" ask for a next step, "c" complete the project), "s" someday ("a" back to the inbox, "t" trash),
@@ -126,6 +127,13 @@ func (h *Handlers) review(ctx context.Context, u identity.User, data string) (Re
 	n, err := strconv.Atoi(parts[2])
 	if err != nil || n < 0 {
 		return Response{}, fmt.Errorf("bad review position in %q", data)
+	}
+	finished, err := h.gtd.ReviewFinished(ctx, u.ID, s.id)
+	if err != nil {
+		return Response{}, err
+	}
+	if finished {
+		return h.reviewEnded(ctx, u)
 	}
 
 	notice := ""
@@ -351,11 +359,25 @@ func (h *Handlers) reviewSomeday(ctx context.Context, u identity.User, s reviewS
 	}}, false, nil
 }
 
-// finishReview records the review (once) and says what is left in the Inbox.
+// finishReview records the review (once) and shows its end.
 func (h *Handlers) finishReview(ctx context.Context, u identity.User, s reviewSession) (Reply, error) {
 	if err := h.gtd.CompleteReview(ctx, u.ID, s.id); err != nil {
 		return Reply{}, err
 	}
+	return h.reviewEnd(ctx, u)
+}
+
+// reviewEnded answers a button of a finished review: it shows the end, changing nothing.
+func (h *Handlers) reviewEnded(ctx context.Context, u identity.User) (Response, error) {
+	r, err := h.reviewEnd(ctx, u)
+	if err != nil {
+		return Response{}, err
+	}
+	return Response{Replace: &r}, nil
+}
+
+// reviewEnd says the review is done and what is left in the Inbox.
+func (h *Handlers) reviewEnd(ctx context.Context, u identity.User) (Reply, error) {
 	count, err := h.gtd.Count(ctx, u.ID, gtd.ListInbox)
 	if err != nil {
 		return Reply{}, err
@@ -442,6 +464,13 @@ func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, data str
 	}
 	if err := h.dialogs.Clear(ctx, u.ID); err != nil {
 		return Response{}, err
+	}
+	finished, err := h.gtd.ReviewFinished(ctx, u.ID, d.ReviewID)
+	if err != nil {
+		return Response{}, err
+	}
+	if finished {
+		return h.reviewEnded(ctx, u)
 	}
 	err = h.gtd.AddProjectStep(ctx, u.ID, d.ProjectID, d.Action, contextID)
 	if errors.Is(err, gtd.ErrProjectNotFound) || errors.Is(err, gtd.ErrContextNotFound) {
