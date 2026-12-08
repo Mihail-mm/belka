@@ -1,0 +1,150 @@
+# Belka on Webdock
+
+This runbook deploys the bot and PostgreSQL to one Ubuntu 24.04 VPS. The production
+database is private to Docker Compose; only SSH is exposed, and the health endpoint
+is bound to the VPS loopback interface. The bot uses Telegram long polling, so it
+does not need a public domain or inbound webhook.
+
+## GitHub setup
+
+1. Protect `main` and require the `lint` and `test` jobs to pass before merging.
+2. In GitHub, create the `production` Environment and add these environment secrets:
+   - `DEPLOY_HOST`: VPS IP or DNS name.
+   - `DEPLOY_USER`: `belkadeploy`.
+   - `DEPLOY_SSH_KEY`: private key whose public half is installed for `belkadeploy`.
+   - `DEPLOY_KNOWN_HOSTS`: verified `known_hosts` line for the VPS. Obtain the host key
+     over a trusted channel; do not generate this value from an unverified CI scan.
+3. Before the VPS is ready, leave the repository variable `DEPLOY_ENABLED` unset.
+   Once bootstrap, the initial app start and all four environment secrets are ready,
+   set `DEPLOY_ENABLED=true` in GitHub Actions variables to enable deploys.
+4. Keep the GHCR package `ghcr.io/mihail-mm/belka` public, or configure a VPS-only
+   read-only `read:packages` token with `docker login ghcr.io`.
+5. The `deploy` job runs only for enabled pushes to `main`, after lint, integration tests and
+   image publication. It serializes deployments and sends the exact commit SHA.
+   Pull requests do not receive production secrets or deploy.
+
+## VPS bootstrap
+
+Create the new Webdock VPS with Ubuntu 24.04. Install Docker Engine and its Compose
+plugin using [Docker's official Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/), and install `curl`.
+Install the official restic binary at `/usr/local/bin/restic`, version 0.20.0 or newer; see the
+[restic installation guide](https://restic.readthedocs.io/en/stable/020_installation.html).
+Set the server timezone to UTC so the backup timer has a stable schedule. Allow
+inbound SSH and deny other inbound ports in the Webdock firewall. If using
+UFW, allow OpenSSH before enabling it. Do not open ports 5432 or 8080. Use a
+non-root admin account for routine SSH access.
+
+Create a dedicated Cloudflare R2 bucket and an API token scoped to that bucket. Use
+R2's S3 endpoint and access keys; Cloudflare documents the [S3 API endpoint and
+bucket-scoped tokens](https://developers.cloudflare.com/r2/get-started/s3/). Keep
+the restic encryption password in a password manager separate from the VPS. The
+backup script uses restic's `--stdin-from-command` so a failed database dump makes
+the snapshot fail.
+
+Copy the example files to `/etc/belka/runtime.env` and `/etc/belka/backup.env`, fill
+in unique values, and set both files to root-only permissions:
+
+```sh
+sudo install -d -m 700 /etc/belka
+sudo install -m 600 deploy/runtime.env.example /etc/belka/runtime.env
+sudo install -m 600 deploy/backup.env.example /etc/belka/backup.env
+sudoedit /etc/belka/runtime.env
+sudoedit /etc/belka/backup.env
+```
+
+Generate the PostgreSQL password from URL-safe characters so it can also appear in
+the database connection URL: `openssl rand -base64 36 | tr '+/' '-_' | tr -d '=\n'`.
+Use a URL-safe value for `RESTIC_PASSWORD` as well, and save it in a password
+manager before placing it on the VPS.
+
+From a checkout of this repository, install the host scripts and systemd timer:
+
+```sh
+sudo bash deploy/install-host.sh
+```
+
+Initialize the backup repository through its systemd unit, which reads the
+root-only environment file:
+
+```sh
+sudo systemctl start belka-backup@init.service
+```
+
+Create a separate SSH key pair for GitHub Actions. Add its public key to
+`/home/belkadeploy/.ssh/authorized_keys` (mode `0600`, owner `belkadeploy`), and put
+the private key and the verified host key in the GitHub `production` Environment.
+The deploy account can only invoke the root-owned deploy script through sudo; it is
+not added to the Docker group.
+
+Before enabling automated deploys, log in to GHCR on the VPS if the package is
+private, start the database, and perform the initial app deployment. Use the SHA of
+the latest successful `image` job:
+
+```sh
+# If GHCR is private, use a GitHub token with read:packages only:
+read -rp 'GitHub username: ' ghcr_user
+read -rsp 'GHCR read token: ' ghcr_token; printf '\n'
+printf '%s' "$ghcr_token" | sudo docker login ghcr.io -u "$ghcr_user" --password-stdin
+unset ghcr_token
+sudo docker compose --env-file /etc/belka/runtime.env -f /opt/belka/compose.yml up -d postgres
+sudo docker compose --env-file /etc/belka/runtime.env -f /opt/belka/compose.yml ps
+```
+
+For the first app start, replace `SHA` with the 40-character tag from the successful
+`image` job:
+
+```sh
+sudo env BELKA_IMAGE=ghcr.io/mihail-mm/belka:SHA docker compose --env-file /etc/belka/runtime.env -f /opt/belka/compose.yml up -d belka
+curl --fail http://127.0.0.1:8080/readyz
+printf '%s\n' 'SHA' | sudo tee /var/lib/belka/current-image
+```
+
+After that, every successful merge to `main` is deployed automatically.
+
+## Backups and restore
+
+The systemd timer runs a custom-format `pg_dump` directly into restic each day at
+02:15 server time. No plaintext dump is written to disk. Daily snapshots are
+encrypted and retained for 14 days. A pre-deploy snapshot is mandatory; a failed
+backup stops deployment. After a successful deploy, old pre-deploy snapshots are
+pruned to the latest 10. Check the timer with:
+
+```sh
+systemctl list-timers belka-backup.timer
+sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic snapshots
+sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic check
+```
+
+Periodically restore a snapshot into a separate temporary database to verify the
+whole recovery path, not just the snapshot index.
+
+To restore a snapshot, first dump it to a protected temporary directory, then
+restore into a separate temporary database. Do not overwrite production until the
+recovery has been checked:
+
+```sh
+set -o pipefail
+sudo install -d -m 700 /root/belka-restore
+sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic dump latest belka.dump \
+  | sudo tee /root/belka-restore/belka.dump >/dev/null
+sudo sh -c 'docker compose --env-file /etc/belka/runtime.env -f /opt/belka/compose.yml exec -T postgres createdb -U belka belka_restore'
+sudo sh -c 'docker compose --env-file /etc/belka/runtime.env -f /opt/belka/compose.yml exec -T postgres pg_restore -U belka -d belka_restore < /root/belka-restore/belka.dump'
+```
+
+Run the app's read-only/control queries against `belka_restore`, then remove the
+temporary database and dump. Keep the restic encryption password outside the VPS.
+
+## Deployment and rollback
+
+The production Compose file is installed by the VPS bootstrap and remains root-owned.
+GitHub Actions only selects an image SHA; it cannot upload a Compose file or run an
+arbitrary command as root. The deploy script creates a tagged pre-deploy backup,
+pulls the immutable image SHA, and restarts only the Belka service. It waits up to
+one minute for `/readyz`. If readiness fails, it restores the previous app image.
+PostgreSQL stays running. Updating Compose or host scripts is an administrator
+operation over SSH and should be reviewed separately from routine app deployments.
+
+Image rollback does not reverse SQL migrations. If a release made an incompatible
+schema change, stop further deployments and restore the pre-deploy snapshot to a
+separate database before deciding how to recover production data. Never run a
+destructive down migration automatically.

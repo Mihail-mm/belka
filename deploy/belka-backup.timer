@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Belka PostgreSQL backup
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=belka-backup@daily.service
+
+[Install]
+WantedBy=timers.target

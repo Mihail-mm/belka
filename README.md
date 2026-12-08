@@ -18,3 +18,5 @@ make lint
 If `go` is not on `PATH`, pass it explicitly: `make test GO=~/.local/go/bin/go`.
 
 Docs: [plan](docs/PLAN.md), [design](docs/design/).
+
+Production deployment to Webdock: [runbook](docs/DEPLOYMENT.md).
