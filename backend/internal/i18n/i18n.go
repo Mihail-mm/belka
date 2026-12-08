@@ -59,6 +59,13 @@ const (
 	AskDate           Key = "ask_date"
 	BadDate           Key = "bad_date"
 	PastDate          Key = "past_date"
+	AskExpected       Key = "ask_expected"      // by when the answer to a waiting item is expected
+	AskExpectedDate   Key = "ask_expected_date" // the same, typed
+	ExpectedTomorrow  Key = "expected_tomorrow"
+	ExpectedIn3Days   Key = "expected_in_3_days"
+	ExpectedInAWeek   Key = "expected_in_a_week"
+	NoDateButton      Key = "no_date_button"
+	OtherDateButton   Key = "other_date_button"
 	AskOutcome        Key = "ask_outcome"
 	AskPlan           Key = "ask_plan"
 	AskFirstStep      Key = "ask_first_step"
@@ -70,11 +77,17 @@ const (
 	ClarifyStopped    Key = "clarify_stopped"
 
 	// Lists.
-	ListEmpty    Key = "list_empty"
-	WaitingLine  Key = "waiting_line" // format: content, who, since
-	Completed    Key = "completed"    // format: item content
-	NoNextAction Key = "no_next_action"
-	ReminderDue  Key = "reminder_due" // format: date, content
+	ListEmpty           Key = "list_empty"
+	WaitingLine         Key = "waiting_line"          // format: content, who, since
+	WaitingLineExpected Key = "waiting_line_expected" // format: content, who, since, expected by
+	Completed           Key = "completed"             // format: item content
+	NoNextAction        Key = "no_next_action"
+	ReminderDue         Key = "reminder_due"       // format: date, content
+	FollowupDue         Key = "followup_due"       // format: expected by, content, who
+	FollowupPostponed   Key = "followup_postponed" // format: date, content
+	PostponeDay         Key = "postpone_day"
+	Postpone3Days       Key = "postpone_3_days"
+	PostponeWeek        Key = "postpone_week"
 
 	// Contexts management.
 	ContextsTitle    Key = "contexts_title"
@@ -229,6 +242,13 @@ var catalog = map[Locale]map[Key]string{
 		AskDate:           "Когда? Напишите дату: 25.12 или 25.12 14:30",
 		BadDate:           "Не понял дату. Напишите так: 25.12 или 25.12 14:30",
 		PastDate:          "Эта дата уже прошла. Напишите будущую.",
+		AskExpected:       "К какому дню ждёте ответ?",
+		AskExpectedDate:   "К какому дню? Напишите дату: 25.12",
+		ExpectedTomorrow:  "Завтра",
+		ExpectedIn3Days:   "Через 3 дня",
+		ExpectedInAWeek:   "Через неделю",
+		NoDateButton:      "Без даты",
+		OtherDateButton:   "Другая дата…",
 		AskOutcome:        "Это проект. Какой будет результат, когда он завершён?",
 		AskPlan:           "Примерный план? Напишите его или отправьте «-», чтобы пропустить.",
 		AskFirstStep:      "Какой первый шаг?",
@@ -241,9 +261,15 @@ var catalog = map[Locale]map[Key]string{
 
 		ListEmpty:           "Здесь пусто.",
 		WaitingLine:         "%s — %s, с %s",
+		WaitingLineExpected: "%s — %s, с %s, ждём к %s",
 		Completed:           "✓ Выполнено: «%s»",
 		NoNextAction:        "⚠ — нет следующего действия",
 		ReminderDue:         "⏰ Напоминание: %s — %s",
+		FollowupDue:         "⏳ Ждём к %s: %s — %s. Получено?",
+		FollowupPostponed:   "⏰ Напомню %s: %s",
+		PostponeDay:         "+1 день",
+		Postpone3Days:       "+3 дня",
+		PostponeWeek:        "+1 неделя",
 		ContextsTitle:       "Контексты",
 		ContextsHint:        "Нажмите на контекст, чтобы переименовать его, или на 🗑, чтобы удалить.",
 		AddContextButton:    "＋ Добавить",
@@ -357,6 +383,13 @@ var catalog = map[Locale]map[Key]string{
 		AskDate:           "When? Type a date as day.month: 25.12 or 25.12 14:30",
 		BadDate:           "I didn't get the date. Type it as day.month: 25.12 or 25.12 14:30",
 		PastDate:          "That date has passed. Type a future one.",
+		AskExpected:       "By when do you expect it?",
+		AskExpectedDate:   "By which day? Type a date as day.month: 25.12",
+		ExpectedTomorrow:  "Tomorrow",
+		ExpectedIn3Days:   "In 3 days",
+		ExpectedInAWeek:   "In a week",
+		NoDateButton:      "No date",
+		OtherDateButton:   "Other date…",
 		AskOutcome:        "It's a project. What does done look like?",
 		AskPlan:           "A rough plan? Type it or send “-” to skip.",
 		AskFirstStep:      "What is the first step?",
@@ -369,9 +402,15 @@ var catalog = map[Locale]map[Key]string{
 
 		ListEmpty:           "Nothing here.",
 		WaitingLine:         "%s — %s, since %s",
+		WaitingLineExpected: "%s — %s, since %s, expected by %s",
 		Completed:           "✓ Done: “%s”",
 		NoNextAction:        "⚠ — no next action",
 		ReminderDue:         "⏰ Reminder: %s — %s",
+		FollowupDue:         "⏳ Expected by %s: %s — %s. Received?",
+		FollowupPostponed:   "⏰ I'll remind you on %s: %s",
+		PostponeDay:         "+1 day",
+		Postpone3Days:       "+3 days",
+		PostponeWeek:        "+1 week",
 		ContextsTitle:       "Contexts",
 		ContextsHint:        "Tap a context to rename it, or 🗑 to delete it.",
 		AddContextButton:    "＋ Add",

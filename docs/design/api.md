@@ -144,7 +144,7 @@
 | `/cancel` | Stop clarifying (ends a free-text dialog) |
 | `/next` | Next actions grouped by context; buttons: ✓ done |
 | `/projects` | Active projects; ⚠ marks projects without a next action |
-| `/waiting`, `/calendar` | Browse the list (calendar by date, ⚠ overdue); buttons: ✓ done |
+| `/waiting`, `/calendar` | Browse the list (calendar by date; ⚠ overdue: a calendar item past its due time, a waiting item past its expected day); buttons: ✓ done |
 | `/someday`, `/notes` | Browse the list |
 | `/review` | Guided weekly review: Inbox → calendar (overdue and the next 2 weeks) → waiting for → projects → someday/maybe, then the review is recorded |
 | `/contexts` | Add / rename / delete contexts |
@@ -154,6 +154,8 @@
 The command menu (`setMyCommands`) is published at startup in every locale.
 
 Ritual nudges: at the daily time the bot sends the number of Inbox items with a "Process" button (or praise for an empty Inbox); at the weekly time it reminds of the weekly review with a "Start review" button.
+
+Waiting follow-ups: clarifying an item as someone else's asks whom it waits for (reply), then by when the answer is expected: tomorrow, in 3 days, in a week, no date, or another date (reply, `DD.MM`; a typed time is ignored). At 09:00 of that day in the user's timezone the bot asks whether it has come: "✓ Received" completes the item, "+1 day / +3 days / +1 week" moves the expected day to that many days from today and replaces the pending follow-up.
 
 Any other text or voice message = **capture to Inbox**. This is the default, so capture takes zero extra steps.
 
@@ -166,10 +168,12 @@ Any other text or voice message = **capture to Inbox**. This is the default, so 
 | `lang:ru` | choose language (registration) |
 | `q:<question>:<y\|n>:<item>` | clarify: answer a yes/no question about the item. Questions: `a` actionable, `u` useful later, `m` mine, `n` now, `d` fixed date, `s` single step, `t` under 2 minutes, `x` done now |
 | `cx:<context>:<item>` | clarify: choose the context of a next action (or of a project's first step); a context deleted meanwhile asks for the context again, keeping the project's answers |
+| `we:<days>:<item>`, `we:o:<item>` | clarify: the waiting item's answer is expected in `<days>` days (`1`, `3`, `7`; `0` no date), or `o` another date (reply). The name typed before is kept in the dialog; if the dialog is gone (`/cancel`, another question) the button asks for the name again, and on an item already sorted it answers "already sorted" |
+| `wp:<days>:<item>` | the follow-up's snooze: the answer is expected in `<days>` days (`1`, `3`, `7`) from today; an item no longer waiting answers "already sorted". Its "✓ Received" is `dn:w:0:<item>` |
 | `pg:<view>:<page>` | page of a list (offset pages of 10; a keyset cursor does not fit in 64 bytes). Views: `n` next, `w` waiting, `c` calendar, `s` someday, `o` notes, `p` projects |
 | `dn:<view>:<page>:<item>` | complete an item of `n`, `w` or `c`, then show the same page again |
 | `ro:<item>` | reopen item (planned) |
-| `set:ls`, `set:lang[:<locale>]`, `set:tz[:<IANA name>]`, `set:tzx` | `/settings`: show, choose / set the language, choose / set a timezone from the list, type another timezone (reply). Changing the timezone keeps the moment of timed calendar items and the date of all-day ones (their 09:00 reminders move along); rituals keep their local time |
+| `set:ls`, `set:lang[:<locale>]`, `set:tz[:<IANA name>]`, `set:tzx` | `/settings`: show, choose / set the language, choose / set a timezone from the list, type another timezone (reply). Changing the timezone keeps the moment of timed calendar items, the date of all-day ones and the expected day of waiting items (their 09:00 reminders move along); rituals keep their local time |
 | `set:dl[:<HH:MM>\|on\|off]`, `set:dlx`, `set:wk[:<HH:MM>\|on\|off]`, `set:wd:<0-6>`, `set:wkx` | `/settings`: the daily inbox processing (`dl`) and the weekly review (`wk`): show, set the hour (turns the ritual on), turn on / off, set the weekday (Sunday = 0), type another time `HH:MM` (reply) |
 | `ib` | the daily nudge's "Process" button: start clarifying, as `/inbox` |
 | `rvs`, `rv:<review>:<step>:<n>`, `rv:<review>:<step>:<n>:<act>:<id>`, `rx:<context>:<project>` | `rvs`: start a review (the weekly nudge's button). `<review>` is the review's ID, chosen when it starts and stored as `reviews.id` when it is finished, once: a repeated or stale button does not record it twice, and every review started separately is recorded. Once it is finished, its `rv` buttons change nothing and show its end: a review may go on in two messages, since a project is shown again after its next step is added. `/review`: show step `i` inbox, `c` calendar (overdue and the next 2 weeks; `n` is its page of 10), `w` waiting, `p` projects, `s` someday, `f` finish at its n-th entry; or act on it: `w…d` received (complete), `p…a` ask for a next step (reply; another reply replaces it), `rx:<context>:<project>` add it in that context: a step once typed is kept, so it is added even if the review was finished meanwhile (then the review's end is shown), once however often the button is pressed (its ID is chosen when the step is asked for), and a context deleted meanwhile asks for the context again; a button of an earlier question about another project answers "already sorted", `p…c` complete the project (`project_has_open_items` while steps are open), `s…a` back to the Inbox, `s…t` trash. Past the last entry a step moves on, so empty lists are skipped |
@@ -177,7 +181,7 @@ Any other text or voice message = **capture to Inbox**. This is the default, so 
 
 Button answers carry all their state in `callback_data`, so buttons work statelessly and a stale button on an already sorted item is answered with "already sorted". A pressed button's message is edited in place, which removes its buttons.
 
-Free-text answers (who you are waiting for, the calendar date, project outcome / plan / first step) are stored in `tg_dialog_states.state`, so a restart mid-dialog does not lose progress. Any button press, `/inbox` or `/cancel` ends the dialog.
+Free-text answers (who you are waiting for and a typed expected date, the calendar date, project outcome / plan / first step) are stored in `tg_dialog_states.state`, so a restart mid-dialog does not lose progress. Any button press, `/inbox` or `/cancel` ends the dialog.
 
 A free-text question is sent as a new message with `ForceReply`, and its message ID is stored in the dialog. Only a reply to that message is an answer; any other text is captured to the Inbox (with a hint to reply), so capture never breaks mid-dialog.
 

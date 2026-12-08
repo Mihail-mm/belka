@@ -20,21 +20,27 @@ import (
 // Reminder is a due reminder with what is needed to deliver it.
 type Reminder struct {
 	ID         uuid.UUID
-	Kind       string // "item_due", rituals.KindDaily or rituals.KindWeekly
+	Kind       string // KindItemDue, KindWaitingFollowup, rituals.KindDaily or rituals.KindWeekly
 	TelegramID int64
 	Locale     i18n.Locale
 	Timezone   string
-	// Of an "item_due" reminder: the calendar item.
+	// Of an item reminder: the item; of "item_due", its calendar date.
 	ItemID      uuid.UUID
 	ItemContent string
 	DueAt       time.Time
 	DueAllDay   bool
+	// Of a waiting follow-up: whom the item waits for and the day the answer is expected.
+	WaitingFor        string
+	WaitingExpectedAt time.Time
 	// Of a daily review: the number of items in the Inbox.
 	InboxCount int
 }
 
-// KindItemDue is the reminder of a calendar item.
-const KindItemDue = "item_due"
+// Kinds of item reminders.
+const (
+	KindItemDue         = "item_due"         // a calendar item is due
+	KindWaitingFollowup = "waiting_followup" // the answer to a waiting item is expected today
+)
 
 // ErrRecipientGone is returned by a Notifier when the user blocked the bot.
 var ErrRecipientGone = errors.New("recipient blocked the bot")

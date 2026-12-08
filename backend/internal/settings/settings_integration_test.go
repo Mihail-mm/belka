@@ -122,6 +122,40 @@ func TestSetTimezoneMovesAllDayItems(t *testing.T) {
 	}
 }
 
+// A waiting item keeps the day its answer is expected; its follow-up moves to 09:00 of it.
+func TestSetTimezoneKeepsExpectedDay(t *testing.T) {
+	pool := postgrestest.Open(t)
+	u := newUser(t, pool) // Asia/Tbilisi
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	moscow, _ := time.LoadLocation("Europe/Moscow")
+
+	g := gtd.NewService(pool, &wakes{})
+	id, err := g.CaptureText(t.Context(), u.ID, "report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Clarify(t.Context(), u.ID, id, gtd.Waiting{For: "Nino", ExpectedAt: time.Date(2027, 2, 10, 0, 0, 0, 0, tbilisi)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewService(pool, &wakes{}).SetTimezone(t.Context(), u.ID, "Europe/Moscow"); err != nil {
+		t.Fatal(err)
+	}
+
+	var expected, fire time.Time
+	if err := pool.QueryRow(t.Context(), `
+		SELECT i.waiting_expected_at, r.fire_at FROM items i JOIN reminders r ON r.item_id = i.id
+		WHERE i.id = $1 AND r.sent_at IS NULL`, id,
+	).Scan(&expected, &fire); err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2027, 2, 10, 0, 0, 0, 0, moscow); !expected.Equal(want) {
+		t.Errorf("expected = %v, want %v (same date in Moscow)", expected, want)
+	}
+	if want := time.Date(2027, 2, 10, 9, 0, 0, 0, moscow); !fire.Equal(want) {
+		t.Errorf("follow-up = %v, want %v", fire, want)
+	}
+}
+
 // pendingRitualOK returns the fire time of the user's pending ritual reminder of kind, ok == false if none.
 func pendingRitualOK(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, kind string) (time.Time, bool) {
 	t.Helper()

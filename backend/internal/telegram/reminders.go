@@ -22,6 +22,8 @@ func notification(r scheduler.Reminder, now time.Time) (Reply, error) {
 	switch r.Kind {
 	case scheduler.KindItemDue:
 		return reminderMessage(r, now)
+	case scheduler.KindWaitingFollowup:
+		return followupMessage(r, now)
 	case rituals.KindDaily:
 		return dailyNudge(r), nil
 	case rituals.KindWeekly:

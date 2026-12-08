@@ -236,8 +236,10 @@ func (h *Handlers) answerInput(ctx context.Context, u identity.User, d Dialog, t
 	}
 
 	switch d.Step {
-	case stepWaitingFor:
-		return h.finishInput(ctx, u, item, gtd.Waiting{For: text}, i18n.DestWaiting)
+	case stepWaitingFor, stepWaitingChoice: // another reply to "who?" replaces the name
+		return h.answerWaitingFor(ctx, u, d, item, text)
+	case stepWaitingDate:
+		return h.answerExpectedDate(ctx, u, d, item, text)
 	case stepDate:
 		loc, err := time.LoadLocation(u.Timezone)
 		if err != nil {

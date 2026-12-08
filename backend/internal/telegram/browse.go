@@ -236,7 +236,16 @@ func entryLine(u identity.User, v view, e gtd.Entry, now time.Time, loc *time.Lo
 		}
 		return content
 	case viewWaiting:
-		return fmt.Sprintf(i18n.T(u.Locale, i18n.WaitingLine), content, shorten(e.WaitingFor, maxListedContent), formatDate(e.WaitingSince, false, now, loc))
+		who, since := shorten(e.WaitingFor, maxListedContent), formatDate(e.WaitingSince, false, now, loc)
+		if e.WaitingExpectedAt.IsZero() {
+			return fmt.Sprintf(i18n.T(u.Locale, i18n.WaitingLine), content, who, since)
+		}
+		line := fmt.Sprintf(i18n.T(u.Locale, i18n.WaitingLineExpected), content, who, since,
+			formatDate(e.WaitingExpectedAt, false, now, loc))
+		if dayPassed(e.WaitingExpectedAt, now, loc) {
+			return "⚠ " + line
+		}
+		return line
 	case viewCalendar:
 		line := formatDate(e.DueAt, !e.DueAllDay, now, loc) + " — " + content
 		if overdue(e, now, loc) {
@@ -265,9 +274,14 @@ func formatDate(t time.Time, withTime bool, now time.Time, loc *time.Location) s
 // until the next midnight in loc (a local day may be 23 or 25 hours long).
 func overdue(e gtd.Entry, now time.Time, loc *time.Location) bool {
 	if e.DueAllDay {
-		return !now.Before(e.DueAt.In(loc).AddDate(0, 0, 1))
+		return dayPassed(e.DueAt, now, loc)
 	}
 	return e.DueAt.Before(now)
+}
+
+// dayPassed reports whether the local day starting at midnight day is over.
+func dayPassed(day, now time.Time, loc *time.Location) bool {
+	return !now.Before(day.In(loc).AddDate(0, 0, 1))
 }
 
 func (h *Handlers) projectsPage(ctx context.Context, u identity.User, page int) (Reply, error) {

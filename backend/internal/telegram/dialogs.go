@@ -17,6 +17,8 @@ type inputStep string
 const (
 	stepNone           inputStep = ""
 	stepWaitingFor     inputStep = "waiting_for"
+	stepWaitingChoice  inputStep = "waiting_choice" // by when it is expected, chosen with a button
+	stepWaitingDate    inputStep = "waiting_date"   // the same, typed
 	stepDate           inputStep = "date"
 	stepOutcome        inputStep = "project_outcome"
 	stepPlan           inputStep = "project_plan"
@@ -45,6 +47,8 @@ type Dialog struct {
 	Outcome   string    `json:"outcome,omitempty"`
 	Plan      string    `json:"plan,omitempty"`
 	FirstStep string    `json:"first_step,omitempty"`
+	// WaitingFor is whom the item being clarified waits for, until its expected date is chosen.
+	WaitingFor string `json:"waiting_for,omitempty"`
 	// Weekly review: the review, the project getting a next step, its position in the review,
 	// the typed step and its ID, chosen when it is asked for, so that it is added once.
 	ReviewID  uuid.UUID `json:"review_id"`

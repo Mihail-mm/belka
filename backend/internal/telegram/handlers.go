@@ -44,6 +44,7 @@ type GTD interface {
 	AddProjectStep(ctx context.Context, userID, projectID, stepID uuid.UUID, content string, contextID uuid.UUID) error
 	CompleteProject(ctx context.Context, userID, projectID uuid.UUID) error
 	ReconsiderSomeday(ctx context.Context, userID, itemID uuid.UUID, to gtd.List) error
+	SetWaitingExpected(ctx context.Context, userID, itemID uuid.UUID, expectedAt time.Time) error
 	CompleteReview(ctx context.Context, userID, reviewID uuid.UUID) error
 	ReviewFinished(ctx context.Context, userID, reviewID uuid.UUID) (bool, error)
 	LastReview(ctx context.Context, userID uuid.UUID) (at time.Time, ok bool, err error)
@@ -238,6 +239,10 @@ func (h *Handlers) Callback(ctx context.Context, telegramID int64, data string) 
 		return h.answerQuestion(ctx, u, data)
 	case strings.HasPrefix(data, contextPrefix):
 		return h.chooseContext(ctx, u, data)
+	case strings.HasPrefix(data, expectedPrefix):
+		return h.chooseExpected(ctx, u, data)
+	case strings.HasPrefix(data, postponePrefix):
+		return h.postponeFollowup(ctx, u, data)
 	case strings.HasPrefix(data, pagePrefix):
 		return h.showPage(ctx, u, data)
 	case strings.HasPrefix(data, donePrefix):

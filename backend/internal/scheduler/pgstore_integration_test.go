@@ -220,3 +220,38 @@ func TestPGStoreRitualsAreRescheduledWhenSent(t *testing.T) {
 		t.Fatalf("MarkSent of a sent ritual: %v", err)
 	}
 }
+
+func TestPGStoreWaitingFollowup(t *testing.T) {
+	pool := postgrestest.Open(t)
+	s := NewPGStore(pool)
+	ctx := t.Context()
+	telegramID := rand.Int64()
+	u, err := identity.NewService(pool, noWake{}).RegisterTelegram(ctx, telegramID, i18n.EN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, u.ID) })
+	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	yesterday := time.Now().In(tbilisi).AddDate(0, 0, -1)
+	expected := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 0, 0, 0, 0, tbilisi) // its 09:00 has passed
+	g := gtd.NewService(pool, noWake{})
+	itemID, err := g.CaptureText(ctx, u.ID, "report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Clarify(ctx, u.ID, itemID, gtd.Waiting{For: "Nino", ExpectedAt: expected}); err != nil {
+		t.Fatal(err)
+	}
+
+	r, ok := dueFor(t, s, itemID)
+	if !ok {
+		t.Fatal("the follow-up is not returned")
+	}
+	if r.Kind != KindWaitingFollowup || r.TelegramID != telegramID || r.ItemContent != "report" ||
+		r.WaitingFor != "Nino" || !r.WaitingExpectedAt.Equal(expected) || !r.DueAt.IsZero() {
+		t.Fatalf("follow-up = %+v", r)
+	}
+}

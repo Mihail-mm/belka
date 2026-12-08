@@ -33,7 +33,7 @@ const deliverable = `
 	JOIN users u ON u.id = r.user_id
 	JOIN user_identities ui ON ui.user_id = r.user_id AND ui.provider = 'telegram'
 	LEFT JOIN items i ON i.id = r.item_id AND i.user_id = r.user_id
-	WHERE r.sent_at IS NULL AND r.kind IN ('item_due', 'daily_review', 'weekly_review')
+	WHERE r.sent_at IS NULL AND r.kind IN ('item_due', 'waiting_followup', 'daily_review', 'weekly_review')
 	  AND u.bot_blocked_at IS NULL`
 
 // NextFireAt implements Store.
@@ -53,6 +53,7 @@ func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder
 	rows, err := s.pool.Query(ctx, `
 		SELECT r.id, r.kind, ui.external_id, u.locale, u.timezone,
 		       i.id, i.content, i.due_at, coalesce(i.due_all_day, false),
+		       coalesce(i.waiting_for, ''), i.waiting_expected_at,
 		       CASE WHEN r.kind = 'daily_review' THEN
 		           (SELECT count(*) FROM items x
 		            WHERE x.user_id = r.user_id AND x.list = 'inbox' AND x.completed_at IS NULL)
@@ -71,13 +72,20 @@ func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder
 			itemID     *uuid.UUID
 			content    *string
 			dueAt      *time.Time
+			expectedAt *time.Time
 		)
 		if err := row.Scan(&r.ID, &r.Kind, &telegramID, &locale, &r.Timezone,
-			&itemID, &content, &dueAt, &r.DueAllDay, &r.InboxCount); err != nil {
+			&itemID, &content, &dueAt, &r.DueAllDay, &r.WaitingFor, &expectedAt, &r.InboxCount); err != nil {
 			return Reminder{}, err
 		}
 		if itemID != nil {
-			r.ItemID, r.ItemContent, r.DueAt = *itemID, *content, *dueAt
+			r.ItemID, r.ItemContent = *itemID, *content
+		}
+		if dueAt != nil {
+			r.DueAt = *dueAt
+		}
+		if expectedAt != nil {
+			r.WaitingExpectedAt = *expectedAt
 		}
 		r.Locale = i18n.Locale(locale)
 		id, err := strconv.ParseInt(telegramID, 10, 64)
