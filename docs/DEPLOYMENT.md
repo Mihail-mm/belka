@@ -101,6 +101,38 @@ printf '%s\n' 'SHA' | sudo tee /var/lib/belka/current-image
 
 After that, every successful merge to `main` is deployed automatically.
 
+## First automated deployment check
+
+Runs created before `DEPLOY_ENABLED=true` may show the `deploy` job as skipped;
+they do not verify production deployment. After enabling it, use the next reviewed
+merge to `main` as the smoke check:
+
+1. In GitHub Actions, confirm `lint`, `test`, `image`, and `deploy` all finish with
+   `success`. If `deploy` is skipped, check that `DEPLOY_ENABLED` is exactly `true`
+   as a repository Actions variable. If it fails while connecting, verify the
+   `production` Environment secrets and their values.
+2. In the deploy job log, confirm the deploy script reports the same 40-character
+   SHA as the pushed commit. The deploy script takes its required pre-deploy backup
+   before restarting the bot; a backup failure must fail the job before the restart.
+3. From an SSH session on the VPS, verify readiness and the recorded image:
+
+   ```sh
+   curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}\n' http://127.0.0.1:8080/readyz
+   sudo cat /var/lib/belka/current-image
+   ```
+
+   Readiness should return `200`; the image file should contain the commit SHA from
+   the deploy job.
+4. Confirm the snapshot repository is readable and contains the pre-deploy snapshot:
+
+   ```sh
+   sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic snapshots --tag predeploy
+   ```
+
+   If no snapshot appears, inspect the deploy job log and the backup service before
+   relying on automated deploys. The daily timer runs at 02:15 UTC with up to a
+   15-minute randomized delay; its first run is not required for this smoke check.
+
 ## Backups and restore
 
 The systemd timer runs a custom-format `pg_dump` directly into restic each day at
