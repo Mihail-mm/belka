@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+if [[ ${EUID} -ne 0 ]]; then
+  echo "Run via sudo." >&2
+  exit 1
+fi
+
+sha=${1:-}
+if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Expected a 40-character lowercase commit SHA." >&2
+  exit 2
+fi
+
+app_dir=/opt/belka
+runtime_env=/etc/belka/runtime.env
+compose_file="$app_dir/compose.yml"
+state_file=/var/lib/belka/current-image
+image="ghcr.io/mihail-mm/belka:$sha"
+
+test -r "$runtime_env"
+test -r "$compose_file"
+install -d -m 0755 "$app_dir" /var/lib/belka
+
+compose() {
+  docker compose --env-file "$runtime_env" -f "$compose_file" "$@"
+}
+
+previous_sha=""
+if [[ -r "$state_file" ]]; then
+  read -r previous_sha < "$state_file"
+  [[ "$previous_sha" =~ ^[0-9a-f]{40}$ ]] || previous_sha=""
+fi
+
+# A successful backup is a hard prerequisite for changing the app or schema.
+systemctl restart belka-backup@predeploy.service
+
+rollback() {
+  local status=$?
+  trap - ERR
+  echo "Deployment failed; restoring the previous app image." >&2
+  if [[ -n "$previous_sha" ]]; then
+    BELKA_IMAGE="ghcr.io/mihail-mm/belka:$previous_sha" compose pull belka || true
+    BELKA_IMAGE="ghcr.io/mihail-mm/belka:$previous_sha" compose up -d --no-deps belka || true
+  else
+    compose stop belka || true
+  fi
+  exit "$status"
+}
+trap rollback ERR
+
+BELKA_IMAGE="$image" compose pull belka
+BELKA_IMAGE="$image" compose up -d --no-deps belka
+
+ready=0
+for _ in $(seq 1 30); do
+  if curl --fail --silent --show-error --max-time 1 http://127.0.0.1:8080/readyz >/dev/null; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+if [[ "$ready" -ne 1 ]]; then
+  echo "Belka did not become ready at /readyz." >&2
+  false
+fi
+
+printf '%s\n' "$sha" > "$state_file.tmp"
+chmod 0644 "$state_file.tmp"
+mv "$state_file.tmp" "$state_file"
+trap - ERR
+systemctl restart belka-backup@prune.service || echo "Warning: backup retention prune failed." >&2
+echo "Belka deployed: $sha"

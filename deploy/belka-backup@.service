@@ -1,0 +1,11 @@
+[Unit]
+Description=Belka PostgreSQL backup (%i)
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/belka/backup.env
+ExecStart=/usr/local/sbin/belka-backup %i
+User=root
+Group=root

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+if [[ ${EUID} -ne 0 ]]; then
+  echo "Run with sudo on the Ubuntu Webdock VPS." >&2
+  exit 1
+fi
+
+repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+for tool in docker restic curl; do
+  command -v "$tool" >/dev/null || { echo "Missing required command: $tool" >&2; exit 1; }
+done
+docker compose version >/dev/null
+test -f /etc/belka/runtime.env || { echo "Create /etc/belka/runtime.env first; see docs/DEPLOYMENT.md." >&2; exit 1; }
+test -f /etc/belka/backup.env || { echo "Create /etc/belka/backup.env first; see docs/DEPLOYMENT.md." >&2; exit 1; }
+
+install -d -m 0755 /opt/belka /var/lib/belka /etc/belka
+install -m 0644 "$repo_dir/deploy/production-compose.yml" /opt/belka/compose.yml
+install -m 0755 "$repo_dir/deploy/belka-deploy" /usr/local/sbin/belka-deploy
+install -m 0755 "$repo_dir/deploy/belka-backup" /usr/local/sbin/belka-backup
+install -m 0644 "$repo_dir/deploy/belka-backup@.service" /etc/systemd/system/belka-backup@.service
+install -m 0644 "$repo_dir/deploy/belka-backup.timer" /etc/systemd/system/belka-backup.timer
+chmod 0600 /etc/belka/runtime.env /etc/belka/backup.env
+
+if ! id belkadeploy >/dev/null 2>&1; then
+  useradd --create-home --shell /bin/bash belkadeploy
+fi
+install -d -o belkadeploy -g belkadeploy -m 0700 /home/belkadeploy/.ssh
+install -d -m 0755 /etc/sudoers.d
+printf '%s\n' 'belkadeploy ALL=(root) NOPASSWD: /usr/local/sbin/belka-deploy' > /etc/sudoers.d/belkadeploy-belka
+chmod 0440 /etc/sudoers.d/belkadeploy-belka
+visudo -cf /etc/sudoers.d/belkadeploy-belka
+
+systemctl daemon-reload
+systemctl enable --now belka-backup.timer
+echo "Host files installed. Add the GitHub deploy public key to /home/belkadeploy/.ssh/authorized_keys."
