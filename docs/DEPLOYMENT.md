@@ -101,6 +101,77 @@ printf '%s\n' 'SHA' | sudo tee /var/lib/belka/current-image
 
 After that, every successful merge to `main` is deployed automatically.
 
+## Isolated staging bot
+
+Staging runs alongside production on the same VPS with a separate PostgreSQL volume,
+database credentials, and Telegram bot token. It binds its health endpoint to
+`127.0.0.1:8081`; it does not open a public port. Staging data is disposable and is
+not included in production backups. The small VPS will run a second PostgreSQL
+container and bot, so watch memory and disk usage while several testers use it.
+
+1. Create a dedicated test bot with BotFather. Do not reuse the production bot
+token. From a repository checkout on the VPS, create the root-only staging
+configuration and enter the token and a unique URL-safe database password:
+
+   ```sh
+   sudo install -d -m 700 /etc/belka
+   sudo install -m 600 deploy/staging.env.example /etc/belka/staging.env
+   sudoedit /etc/belka/staging.env
+   ```
+
+   Generate the database password locally on the VPS with
+   `openssl rand -base64 36 | tr '+/' '-_' | tr -d '=\n'` and enter it in
+   `STAGING_POSTGRES_PASSWORD`.
+
+2. Install the staging-only Compose file, deploy script, account, and sudo rule:
+
+   ```sh
+   sudo bash deploy/install-staging-host.sh
+   ```
+
+   This creates `belkastage`, which has no Docker group access and can use sudo
+   only for `/usr/local/sbin/belka-staging-deploy`. Add a separate SSH key for this
+   account; do not reuse the production deployment key. For example, on Windows:
+
+   ```powershell
+   ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\belka-staging" -C "belka-staging-github-actions"
+   scp "$env:USERPROFILE\.ssh\belka-staging.pub" manmv@VPS_HOST:belka-staging.pub
+   ssh manmv@VPS_HOST
+   ```
+
+   On the VPS, install the public key for the staging account:
+
+   ```sh
+   sudo tee -a /home/belkastage/.ssh/authorized_keys < /home/manmv/belka-staging.pub >/dev/null
+   sudo chown belkastage:belkastage /home/belkastage/.ssh/authorized_keys
+   sudo chmod 600 /home/belkastage/.ssh/authorized_keys
+   rm /home/manmv/belka-staging.pub
+   ```
+
+3. In GitHub, create an Actions Environment named `staging`, allow deployments
+   only from `main`, and add these environment secrets:
+   `STAGING_DEPLOY_HOST` (the VPS host), `STAGING_DEPLOY_USER` (`belkastage`),
+   `STAGING_DEPLOY_SSH_KEY` (the new private key), and
+   `STAGING_DEPLOY_KNOWN_HOSTS` (the VPS host key verified over a trusted channel).
+4. To deploy an open PR, go to Actions → **Deploy staging**, choose `main` as the
+   workflow branch, and set `source_ref` to the PR branch name (or
+   `refs/pull/<number>/merge`). The workflow tests that exact ref, builds and
+   publishes an immutable SHA image, then deploys it to staging. Running the
+   workflow again with another ref switches the staging bot to that version; it
+   does not change production.
+5. Test through the dedicated Telegram bot. From SSH, check staging readiness and
+   the active image SHA:
+
+   ```sh
+   curl --fail http://127.0.0.1:8081/readyz
+   sudo cat /var/lib/belka-staging/current-image
+   ```
+
+The staging database persists between deployments and receives that version's
+migrations. Reset it only if its test data is disposable; never point staging at
+the production database. Production and staging use separate Compose projects and
+volumes.
+
 ## First automated deployment check
 
 Runs created before `DEPLOY_ENABLED=true` may show the `deploy` job as skipped;
