@@ -22,7 +22,7 @@ import (
 //	"rvs"                                 start a review (the weekly nudge's button)
 //	"rv:<review>:<step>:<n>"              show the step at its n-th entry (from 0)
 //	"rv:<review>:<step>:<n>:<act>:<id>"   act on the n-th entry, then show the step again
-//	"rx:<context>:<project>"              add the typed next step to the project in that context
+//	"rx:<context>:<prompt>"              add the typed next step to the project in that context
 //
 // <review> is the review's ID, chosen when it starts; finishing records the review with
 // this ID. Once it is recorded, the review's buttons change nothing and show its end:
@@ -432,7 +432,12 @@ func (h *Handlers) reconsider(ctx context.Context, u identity.User, itemID uuid.
 // answerProjectStep takes the typed next step of a project and asks for its context.
 // Another reply to the same question replaces the step.
 func (h *Handlers) answerProjectStep(ctx context.Context, u identity.User, d Dialog, text string) (Response, error) {
-	r, err := h.stepContextChoice(ctx, u, d.ProjectID)
+	promptID, err := uuid.NewV7()
+	if err != nil {
+		return Response{}, err
+	}
+	d.ContextPromptID = promptID
+	r, err := h.stepContextChoice(ctx, u, d.ContextPromptID)
 	if err != nil {
 		return Response{}, err
 	}
@@ -444,14 +449,14 @@ func (h *Handlers) answerProjectStep(ctx context.Context, u identity.User, d Dia
 }
 
 // stepContextChoice asks for the context of a project's typed next step.
-func (h *Handlers) stepContextChoice(ctx context.Context, u identity.User, projectID uuid.UUID) (Reply, error) {
+func (h *Handlers) stepContextChoice(ctx context.Context, u identity.User, promptID uuid.UUID) (Reply, error) {
 	contexts, err := h.gtd.Contexts(ctx, u.ID)
 	if err != nil {
 		return Reply{}, err
 	}
 	rows := make([][]Button, 0, len(contexts))
 	for _, c := range contexts {
-		rows = append(rows, []Button{{Text: c.Name, Data: reviewStepContextPrefix + encodeID(c.ID) + ":" + encodeID(projectID)}})
+		rows = append(rows, []Button{{Text: c.Name, Data: reviewStepContextPrefix + encodeID(c.ID) + ":" + encodeID(promptID)}})
 	}
 	return Reply{Text: i18n.T(u.Locale, i18n.AskContext), Keyboard: rows}, nil
 }
@@ -459,7 +464,7 @@ func (h *Handlers) stepContextChoice(ctx context.Context, u identity.User, proje
 // addProjectStep adds the typed step in the chosen context and shows the project again,
 // or the review's end if the review was finished meanwhile.
 func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, data string) (Response, error) {
-	contextCode, projectCode, ok := strings.Cut(strings.TrimPrefix(data, reviewStepContextPrefix), ":")
+	contextCode, promptCode, ok := strings.Cut(strings.TrimPrefix(data, reviewStepContextPrefix), ":")
 	if !ok {
 		return Response{}, fmt.Errorf("bad step context callback %q", data)
 	}
@@ -467,7 +472,7 @@ func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, data str
 	if err != nil {
 		return Response{}, err
 	}
-	projectID, err := decodeID(projectCode)
+	promptID, err := decodeID(promptCode)
 	if err != nil {
 		return Response{}, err
 	}
@@ -475,14 +480,14 @@ func (h *Handlers) addProjectStep(ctx context.Context, u identity.User, data str
 	if err != nil {
 		return Response{}, err
 	}
-	if d.Step != stepReviewContext || d.ProjectID != projectID {
-		// A stale button: the step was added, the dialog ended, or it is about another project now.
+	if d.Step != stepReviewContext || d.ContextPromptID != promptID || promptID == uuid.Nil {
+		// A stale button: the dialog ended or a later reply replaced this prompt.
 		return alreadySorted(u, nil)
 	}
 	err = h.gtd.AddProjectStep(ctx, u.ID, d.ProjectID, d.StepID, d.Action, contextID)
 	switch {
 	case errors.Is(err, gtd.ErrContextNotFound): // deleted meanwhile: the step is kept, choose again
-		r, err := h.stepContextChoice(ctx, u, d.ProjectID)
+		r, err := h.stepContextChoice(ctx, u, d.ContextPromptID)
 		if err != nil {
 			return Response{}, err
 		}

@@ -477,12 +477,19 @@ func TestReviewReplyAgainReplacesTheStep(t *testing.T) {
 		r = *x.press(r, en(i18n.NextButton)).Replace
 	}
 	x.press(r, en(i18n.AddStepButton))
-	x.answer("call the movers")
+	oldChoice := last(x.answer("call the movers"))
 	again := x.answer("book a van")
 	if len(again.Send) == 0 {
 		t.Fatalf("second reply: %+v, want the contexts again", again)
 	}
 	wantText(t, last(again), en(i18n.AskContext))
+	stale := x.press(oldChoice, "Calls").Replace
+	if stale == nil || stale.Text != en(i18n.AlreadySorted) {
+		t.Fatalf("stale button answered %+v", stale)
+	}
+	if steps := x.gtd.projectSteps[p]; len(steps) != 0 {
+		t.Fatalf("stale button added steps: %v", steps)
+	}
 	x.press(last(again), "Calls")
 	if steps := x.gtd.projectSteps[p]; !slices.Equal(steps, []string{"book a van"}) {
 		t.Fatalf("steps = %v, want [book a van]", steps)
