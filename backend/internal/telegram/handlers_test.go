@@ -345,6 +345,14 @@ func (f *fakeGTD) CaptureText(_ context.Context, _ uuid.UUID, content string) (u
 	return id, nil
 }
 
+func (f *fakeGTD) CaptureVoice(ctx context.Context, userID uuid.UUID, _ string) (uuid.UUID, error) {
+	return f.CaptureText(ctx, userID, "🎤")
+}
+
+func (f *fakeGTD) VoiceAcknowledged(_ context.Context, _, _ uuid.UUID, chatID int64, messageID int) (gtd.VoiceDelivery, error) {
+	return gtd.VoiceDelivery{ChatID: chatID, MessageID: messageID, Status: "pending"}, nil
+}
+
 func (f *fakeGTD) OldestInbox(context.Context, uuid.UUID) (gtd.Item, error) {
 	var oldest *fakeItem
 	for _, it := range f.items {
