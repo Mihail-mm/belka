@@ -27,6 +27,8 @@ type Identity interface {
 // GTD captures, clarifies, lists and completes items.
 type GTD interface {
 	CaptureText(ctx context.Context, userID uuid.UUID, content string) (uuid.UUID, error)
+	CaptureVoice(ctx context.Context, userID uuid.UUID, objectKey string) (uuid.UUID, error)
+	VoiceAcknowledged(ctx context.Context, userID, itemID uuid.UUID, chatID int64, messageID int) (gtd.VoiceDelivery, error)
 	OldestInbox(ctx context.Context, userID uuid.UUID) (gtd.Item, error)
 	Item(ctx context.Context, userID, itemID uuid.UUID) (gtd.Item, error)
 	Contexts(ctx context.Context, userID uuid.UUID) ([]gtd.Context, error)
@@ -78,6 +80,8 @@ type Reply struct {
 	// Prompt asks for a free-text answer: the message is sent with ForceReply,
 	// and its ID is reported back with Handlers.Prompted. Only in Response.Send.
 	Prompt bool
+	// CaptureItemID stores the Telegram ID of a voice acknowledgement after it is sent.
+	CaptureItemID uuid.UUID
 }
 
 // Response is what the bot does in answer to an update.
@@ -220,6 +224,41 @@ func (h *Handlers) Unsupported(ctx context.Context, telegramID int64) (Response,
 		return startFirst(err)
 	}
 	return send(Reply{Text: i18n.T(u.Locale, i18n.OnlyText)}), nil
+}
+
+// Voice captures the uploaded temporary object as an Inbox item.
+func (h *Handlers) Voice(ctx context.Context, telegramID int64, objectKey string) (Response, error) {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return startFirst(err)
+	}
+	itemID, err := h.gtd.CaptureVoice(ctx, u.ID, objectKey)
+	if err != nil {
+		return Response{}, err
+	}
+	return send(Reply{Text: i18n.T(u.Locale, i18n.VoiceProcessing), CaptureItemID: itemID}), nil
+}
+
+// VoiceAcknowledged associates the bot's sent confirmation with its pending voice item.
+func (h *Handlers) VoiceAcknowledged(ctx context.Context, telegramID int64, itemID uuid.UUID, messageID int) error {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("voice acknowledgement sent to an unregistered user")
+	}
+	_, err = h.gtd.VoiceAcknowledged(ctx, u.ID, itemID, telegramID, messageID)
+	return err
+}
+
+// VoiceTooLarge returns the localized size-limit message.
+func (h *Handlers) VoiceTooLarge(ctx context.Context, telegramID int64) (Response, error) {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return startFirst(err)
+	}
+	return send(Reply{Text: i18n.T(u.Locale, i18n.VoiceTooLarge)}), nil
 }
 
 // Callback handles an inline button press.

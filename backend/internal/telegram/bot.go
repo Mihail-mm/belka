@@ -3,27 +3,34 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
+	"github.com/google/uuid"
 
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
+	"github.com/Mihail-mm/belka/backend/internal/voice"
 )
 
 // Bot connects Handlers to the Telegram Bot API via long polling.
 type Bot struct {
-	api       *bot.Bot
-	usernames []string // the bot's own usernames, for matching "/command@<username>"
-	handlers  *Handlers
-	logger    *slog.Logger
+	api        *bot.Bot
+	usernames  []string // the bot's own usernames, for matching "/command@<username>"
+	handlers   *Handlers
+	logger     *slog.Logger
+	voiceStore voice.ObjectStore
+	fileClient *http.Client
 }
 
 // NewBot validates the token with getMe, learns the bot's usernames and prepares the bot.
 // Call Run to start polling.
-func NewBot(ctx context.Context, token string, handlers *Handlers, logger *slog.Logger) (*Bot, error) {
-	b := &Bot{handlers: handlers, logger: logger}
+func NewBot(ctx context.Context, token string, handlers *Handlers, logger *slog.Logger, voiceStore voice.ObjectStore) (*Bot, error) {
+	b := &Bot{handlers: handlers, logger: logger, voiceStore: voiceStore, fileClient: &http.Client{Timeout: time.Minute}}
 	api, err := bot.New(token,
 		bot.WithSkipGetMe(), // called below, once, to keep the result
 		bot.WithDefaultHandler(b.dispatch),
@@ -111,6 +118,8 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 	cmd := command(msg.Text, b.usernames)
 	v, browse := browseView(cmd)
 	switch {
+	case msg.Voice != nil:
+		resp, err = b.onVoice(ctx, userID, msg.Voice.FileID, msg.Voice.FileSize)
 	case cmd == "/start":
 		resp, err = b.handlers.Start(ctx, userID)
 	case cmd == "/inbox":
@@ -135,6 +144,56 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 		resp, err = b.handlers.Unsupported(ctx, userID)
 	}
 	b.respond(ctx, userID, 0, resp, err)
+}
+
+const maxVoiceFileSize = 20_000_000
+
+func (b *Bot) onVoice(ctx context.Context, telegramID int64, fileID string, messageSize int64) (Response, error) {
+	if b.voiceStore == nil {
+		return b.handlers.Unsupported(ctx, telegramID)
+	}
+	if messageSize > maxVoiceFileSize {
+		return b.handlers.VoiceTooLarge(ctx, telegramID)
+	}
+	file, err := b.api.GetFile(ctx, &bot.GetFileParams{FileID: fileID})
+	if err != nil {
+		return Response{}, fmt.Errorf("get Telegram voice file metadata: %w", err)
+	}
+	size := file.FileSize
+	if size == 0 {
+		size = messageSize
+	}
+	if size <= 0 || size > maxVoiceFileSize {
+		return b.handlers.VoiceTooLarge(ctx, telegramID)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, b.api.FileDownloadLink(file), nil)
+	if err != nil {
+		return Response{}, fmt.Errorf("create Telegram voice download request: %w", err)
+	}
+	response, err := b.fileClient.Do(request)
+	if err != nil {
+		return Response{}, fmt.Errorf("download Telegram voice file: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return Response{}, fmt.Errorf("download Telegram voice file: HTTP %d", response.StatusCode)
+	}
+	objectID, err := uuid.NewV7()
+	if err != nil {
+		return Response{}, fmt.Errorf("generate voice object key: %w", err)
+	}
+	objectKey := "voice/" + objectID.String() + ".ogg"
+	if err := b.voiceStore.Put(ctx, objectKey, io.LimitReader(response.Body, size), size, "audio/ogg"); err != nil {
+		return Response{}, err
+	}
+	resp, err := b.handlers.Voice(ctx, telegramID, objectKey)
+	if err != nil {
+		if deleteErr := b.voiceStore.Delete(ctx, objectKey); deleteErr != nil {
+			b.logger.Error("delete uncommitted voice object", "err", deleteErr)
+		}
+		return Response{}, err
+	}
+	return resp, nil
 }
 
 // command returns the command name ("/start") if text is a command addressed to this bot:
@@ -212,6 +271,11 @@ func (b *Bot) send(ctx context.Context, chatID int64, r Reply) {
 			b.logger.Error("record prompt", "telegram_user_id", chatID, "err", err)
 		}
 	}
+	if r.CaptureItemID != uuid.Nil {
+		if err := b.handlers.VoiceAcknowledged(ctx, chatID, r.CaptureItemID, msg.ID); err != nil {
+			b.logger.Error("record voice acknowledgement", "telegram_user_id", chatID, "err", err)
+		}
+	}
 }
 
 // edit replaces a message's text and buttons; without Keyboard the buttons are removed.
@@ -223,6 +287,17 @@ func (b *Bot) edit(ctx context.Context, chatID int64, messageID int, r Reply) {
 	if _, err := b.api.EditMessageText(ctx, params); err != nil {
 		b.logger.Error("edit message", "telegram_user_id", chatID, "err", err)
 	}
+}
+
+// EditVoiceAcknowledgement replaces a voice capture acknowledgement with its transcript or failure.
+func (b *Bot) EditVoiceAcknowledgement(ctx context.Context, chatID int64, messageID int, text string) error {
+	if _, err := b.api.EditMessageText(ctx, &bot.EditMessageTextParams{ChatID: chatID, MessageID: messageID, Text: text}); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "message is not modified") {
+			return nil
+		}
+		return fmt.Errorf("edit voice acknowledgement: %w", err)
+	}
+	return nil
 }
 
 func inlineKeyboard(rows [][]Button) *models.InlineKeyboardMarkup {

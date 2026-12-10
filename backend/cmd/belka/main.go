@@ -21,6 +21,7 @@ import (
 	"github.com/Mihail-mm/belka/backend/internal/scheduler"
 	"github.com/Mihail-mm/belka/backend/internal/settings"
 	"github.com/Mihail-mm/belka/backend/internal/telegram"
+	"github.com/Mihail-mm/belka/backend/internal/voice"
 )
 
 func main() {
@@ -52,13 +53,20 @@ func run(logger *slog.Logger) error {
 	logger.Info("migrations applied")
 
 	sched := scheduler.New(scheduler.NewPGStore(pool), logger)
+	gtdService := gtd.NewService(pool, sched)
+	var voiceStore voice.ObjectStore
+	if cfg.VoiceEnabled {
+		voiceStore = voice.NewR2Store(cfg.R2AccountID, cfg.R2AccessKeyID, cfg.R2SecretKey, cfg.R2VoiceBucket)
+	} else {
+		logger.Warn("voice input disabled: OpenAI and R2 settings are not configured")
+	}
 	handlers := telegram.NewHandlers(
 		identity.NewService(pool, sched),
-		gtd.NewService(pool, sched),
+		gtdService,
 		settings.NewService(pool, sched),
 		telegram.NewPGDialogs(pool),
 	)
-	tgBot, err := telegram.NewBot(ctx, cfg.TelegramToken, handlers, logger)
+	tgBot, err := telegram.NewBot(ctx, cfg.TelegramToken, handlers, logger, voiceStore)
 	if err != nil {
 		return err
 	}
@@ -83,6 +91,16 @@ func run(logger *slog.Logger) error {
 		defer close(schedDone)
 		sched.Run(ctx, tgBot)
 	}()
+	voiceDone := make(chan struct{})
+	if cfg.VoiceEnabled {
+		worker := voice.NewWorker(gtdService, voiceStore, cfg.OpenAIAPIKey, tgBot, logger)
+		go func() {
+			defer close(voiceDone)
+			worker.Run(ctx)
+		}()
+	} else {
+		close(voiceDone)
+	}
 
 	opsHandler.SetReady()
 	logger.Info("started", "http_addr", cfg.HTTPAddr)
@@ -99,6 +117,7 @@ func run(logger *slog.Logger) error {
 	stop()
 	<-botDone
 	<-schedDone
+	<-voiceDone
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {

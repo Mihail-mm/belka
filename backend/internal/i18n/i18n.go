@@ -30,10 +30,14 @@ type Key string
 
 // Text keys.
 const (
-	Welcome        Key = "welcome"
-	Captured       Key = "captured"
-	UnknownCommand Key = "unknown_command"
-	OnlyText       Key = "only_text"
+	Welcome          Key = "welcome"
+	Captured         Key = "captured"
+	UnknownCommand   Key = "unknown_command"
+	OnlyText         Key = "only_text"
+	VoiceProcessing  Key = "voice_processing"
+	VoiceTranscribed Key = "voice_transcribed" // format: transcript
+	VoiceFailed      Key = "voice_failed"
+	VoiceTooLarge    Key = "voice_too_large"
 
 	ContextHome     Key = "context_home"
 	ContextWork     Key = "context_work"
@@ -215,15 +219,19 @@ var (
 
 var catalog = map[Locale]map[Key]string{
 	RU: {
-		Welcome:         "Готово! Пишите сюда всё, что приходит в голову, — я сохраню это во «Входящие». Разобрать их — /inbox, списки — в меню команд.",
-		Captured:        "✓ Во входящих",
-		UnknownCommand:  "Такой команды пока нет.",
-		OnlyText:        "Пока я понимаю только текст. Голосовые — скоро.",
-		ContextHome:     "Дом",
-		ContextWork:     "Работа",
-		ContextCalls:    "Звонки",
-		ContextInternet: "Интернет",
-		Context15Min:    "15 минут",
+		Welcome:          "Готово! Пишите сюда всё, что приходит в голову, — я сохраню это во «Входящие». Разобрать их — /inbox, списки — в меню команд.",
+		Captured:         "✓ Во входящих",
+		UnknownCommand:   "Такой команды пока нет.",
+		OnlyText:         "Голосовой ввод пока не настроен. Отправьте сообщение текстом.",
+		VoiceProcessing:  "✓ Во входящих. Распознаю голосовое…",
+		VoiceTranscribed: "✓ Распознано и сохранено во входящих:\n%s",
+		VoiceFailed:      "Не удалось распознать голосовое. Отправьте мысль текстом или попробуйте ещё раз.",
+		VoiceTooLarge:    "Голосовое слишком большое (максимум 20 МБ). Отправьте более короткую запись.",
+		ContextHome:      "Дом",
+		ContextWork:      "Работа",
+		ContextCalls:     "Звонки",
+		ContextInternet:  "Интернет",
+		Context15Min:     "15 минут",
 
 		Yes:               "Да",
 		No:                "Нет",
@@ -356,15 +364,19 @@ var catalog = map[Locale]map[Key]string{
 		DestProject:  "Проекты",
 	},
 	EN: {
-		Welcome:         "All set! Send me anything that comes to mind — I'll keep it in your Inbox. Sort it out with /inbox; your lists are in the command menu.",
-		Captured:        "✓ In your inbox",
-		UnknownCommand:  "No such command yet.",
-		OnlyText:        "For now I only understand text. Voice messages are coming soon.",
-		ContextHome:     "Home",
-		ContextWork:     "Work",
-		ContextCalls:    "Calls",
-		ContextInternet: "Internet",
-		Context15Min:    "15 minutes",
+		Welcome:          "All set! Send me anything that comes to mind — I'll keep it in your Inbox. Sort it out with /inbox; your lists are in the command menu.",
+		Captured:         "✓ In your inbox",
+		UnknownCommand:   "No such command yet.",
+		OnlyText:         "Voice input is not configured yet. Please send text instead.",
+		VoiceProcessing:  "✓ In your inbox. Transcribing your voice message…",
+		VoiceTranscribed: "✓ Transcribed and saved to your inbox:\n%s",
+		VoiceFailed:      "I couldn't transcribe the voice message. Please send the thought as text or try the voice message again.",
+		VoiceTooLarge:    "That voice message is too large (20 MB maximum). Please send a shorter recording.",
+		ContextHome:      "Home",
+		ContextWork:      "Work",
+		ContextCalls:     "Calls",
+		ContextInternet:  "Internet",
+		Context15Min:     "15 minutes",
 
 		Yes:               "Yes",
 		No:                "No",
