@@ -31,8 +31,13 @@ type (
 	DoneNow struct{}
 	// Next is a single next action in a context.
 	Next struct{ ContextID uuid.UUID }
-	// Waiting means delegated to someone.
-	Waiting struct{ For string }
+	// Waiting means delegated to someone. ExpectedAt is the local midnight of the day
+	// the answer is expected, zero if there is none; its follow-up reminder comes at
+	// 09:00 of that day.
+	Waiting struct {
+		For        string
+		ExpectedAt time.Time
+	}
 	// Calendar is bound to a fixed date (AllDay) or date and time.
 	Calendar struct {
 		DueAt  time.Time
@@ -82,10 +87,22 @@ func (s *Service) Clarify(ctx context.Context, userID, itemID uuid.UUID, d Decis
 	if err != nil {
 		return err
 	}
-	if _, ok := d.(Calendar); ok {
+	if addsReminder(d) {
 		s.scheduler.Wake() // after commit: the scheduler must see the new reminder
 	}
 	return nil
+}
+
+// addsReminder reports whether applying d schedules a reminder.
+func addsReminder(d Decision) bool {
+	switch d := d.(type) {
+	case Calendar:
+		return true
+	case Waiting:
+		return !d.ExpectedAt.IsZero()
+	default:
+		return false
+	}
 }
 
 // addDueReminder schedules the reminder of a calendar item: at its time, or at
@@ -147,8 +164,13 @@ func apply(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, content str
 		sql = `UPDATE items SET list = 'next', context_id = $3, updated_at = now()` + where
 		args = append(args, d.ContextID)
 	case Waiting:
-		sql = `UPDATE items SET list = 'waiting', waiting_for = $3, waiting_since = now(), updated_at = now()` + where
-		args = append(args, strings.TrimSpace(d.For))
+		sql = `UPDATE items SET list = 'waiting', waiting_for = $3, waiting_since = now(),
+		       waiting_expected_at = $4, updated_at = now()` + where
+		var expectedAt *time.Time
+		if !d.ExpectedAt.IsZero() {
+			expectedAt = &d.ExpectedAt
+		}
+		args = append(args, strings.TrimSpace(d.For), expectedAt)
 	case Calendar:
 		sql = `UPDATE items SET list = 'calendar', due_at = $3, due_all_day = $4, updated_at = now()` + where
 		args = append(args, d.DueAt, d.AllDay)
@@ -175,8 +197,13 @@ func apply(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, content str
 		}
 		return fmt.Errorf("apply %T: %w", d, err)
 	}
-	if _, ok := d.(Calendar); ok {
+	switch d := d.(type) {
+	case Calendar:
 		return addDueReminder(ctx, tx, userID, itemID)
+	case Waiting:
+		if !d.ExpectedAt.IsZero() {
+			return addFollowup(ctx, tx, userID, itemID)
+		}
 	}
 	return nil
 }

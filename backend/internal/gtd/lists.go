@@ -24,6 +24,8 @@ type Entry struct {
 	DueAllDay    bool      // calendar
 	WaitingFor   string    // waiting
 	WaitingSince time.Time // waiting
+	// WaitingExpectedAt is the local midnight of the day the answer is expected; zero if none.
+	WaitingExpectedAt time.Time
 }
 
 // listOrder is how each browsable list is sorted.
@@ -57,7 +59,7 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.id, i.content, coalesce(c.name, ''), coalesce(p.title, ''),
-		       i.due_at, i.due_all_day, coalesce(i.waiting_for, ''), i.waiting_since
+		       i.due_at, i.due_all_day, coalesce(i.waiting_for, ''), i.waiting_since, i.waiting_expected_at
 		FROM items i
 		LEFT JOIN contexts c ON c.id = i.context_id
 		LEFT JOIN projects p ON p.id = i.project_id
@@ -72,15 +74,18 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Entry, error) {
 		var (
-			e            Entry
-			due, waiting *time.Time
+			e                      Entry
+			due, waiting, expected *time.Time
 		)
-		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.WaitingFor, &waiting)
+		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.WaitingFor, &waiting, &expected)
 		if due != nil {
 			e.DueAt = *due
 		}
 		if waiting != nil {
 			e.WaitingSince = *waiting
+		}
+		if expected != nil {
+			e.WaitingExpectedAt = *expected
 		}
 		return e, err
 	})

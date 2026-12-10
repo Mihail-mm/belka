@@ -154,6 +154,15 @@ func (f *fakeGTD) Complete(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
 	return nil
 }
 
+func (f *fakeGTD) SetWaitingExpected(_ context.Context, _ uuid.UUID, id uuid.UUID, expectedAt time.Time) error {
+	it, ok := f.items[id]
+	if !ok || it.Done || it.List != gtd.ListWaiting {
+		return gtd.ErrNotOpen
+	}
+	it.entry.WaitingExpectedAt = expectedAt
+	return nil
+}
+
 func (f *fakeGTD) ActiveProjects(_ context.Context, _ uuid.UUID, page, size int) ([]gtd.ProjectSummary, bool, error) {
 	projects, more := pageOf(f.projects, page, size)
 	return projects, more, nil
@@ -670,11 +679,18 @@ func TestClarifyWaitingByText(t *testing.T) {
 	wantText(t, *r.Replace, "report from Nino")
 	wantText(t, last(r), i18n.T(i18n.EN, i18n.AskWaitingFor))
 
-	r = x.answer("  Nino ")
+	choice := last(x.answer("  Nino "))
+	wantText(t, choice, "report from Nino")
+	wantText(t, choice, i18n.T(i18n.EN, i18n.AskExpected))
+	if _, decided := x.gtd.decisions[id]; decided {
+		t.Fatal("decided before the expected date was chosen")
+	}
+
+	r = x.press(choice, i18n.T(i18n.EN, i18n.NoDateButton))
 	if got, want := x.gtd.decisions[id], (gtd.Waiting{For: "Nino"}); got != want {
 		t.Fatalf("decision = %#v, want %#v", got, want)
 	}
-	wantText(t, r.Send[0], i18n.T(i18n.EN, i18n.DestWaiting))
+	wantText(t, *r.Replace, i18n.T(i18n.EN, i18n.DestWaiting))
 	if _, open := x.dialogs.m[u.ID]; open {
 		t.Fatal("dialog was not cleared")
 	}
@@ -842,7 +858,7 @@ func TestTextDuringDialogIsCapturedUnlessReplyToPrompt(t *testing.T) {
 		t.Fatal("capture ended the dialog")
 	}
 
-	x.replyTo(prompt, "Nino")
+	x.press(last(x.replyTo(prompt, "Nino")), i18n.T(i18n.EN, i18n.NoDateButton))
 	if got, want := x.gtd.decisions[id], (gtd.Waiting{For: "Nino"}); got != want {
 		t.Fatalf("decision = %#v, want %#v", got, want)
 	}

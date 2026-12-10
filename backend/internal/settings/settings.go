@@ -42,7 +42,8 @@ func (s *Service) SetLocale(ctx context.Context, userID uuid.UUID, locale i18n.L
 
 // SetTimezone changes the user's timezone. Timed calendar items keep their moment;
 // open all-day items keep their date, so they move to that date's midnight in the new
-// timezone, and their pending reminders to 09:00 of it. Rituals keep their local time.
+// timezone, and their pending reminders to 09:00 of it. So do the expected days of
+// open waiting items and their follow-ups. Rituals keep their local time.
 func (s *Service) SetTimezone(ctx context.Context, userID uuid.UUID, timezone string) error {
 	if timezone == "" || timezone == "Local" {
 		return ErrUnknownTimezone
@@ -77,6 +78,24 @@ func (s *Service) SetTimezone(ctx context.Context, userID uuid.UUID, timezone st
 			userID, timezone,
 		); err != nil {
 			return fmt.Errorf("move reminders: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE items
+			SET waiting_expected_at = ((waiting_expected_at AT TIME ZONE $2)::date)::timestamp AT TIME ZONE $3, updated_at = now()
+			WHERE user_id = $1 AND list = 'waiting' AND waiting_expected_at IS NOT NULL AND completed_at IS NULL`,
+			userID, old, timezone,
+		); err != nil {
+			return fmt.Errorf("move expected days: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE reminders r
+			SET fire_at = ((i.waiting_expected_at AT TIME ZONE $2)::date + time '09:00') AT TIME ZONE $2
+			FROM items i
+			WHERE r.item_id = i.id AND r.user_id = $1 AND i.user_id = $1
+			  AND r.kind = 'waiting_followup' AND r.sent_at IS NULL`,
+			userID, timezone,
+		); err != nil {
+			return fmt.Errorf("move follow-ups: %w", err)
 		}
 		return rituals.Reschedule(ctx, tx, userID, time.Now())
 	})

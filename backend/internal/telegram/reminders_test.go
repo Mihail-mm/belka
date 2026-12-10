@@ -88,7 +88,7 @@ func TestEmptyInboxNudgeHasNoButtons(t *testing.T) {
 			t.Errorf("%s: %+v, want %q without buttons", c.r.Kind, msg, i18n.T(i18n.RU, c.want))
 		}
 	}
-	if _, err := notification(scheduler.Reminder{Kind: "waiting_followup"}, time.Now()); err == nil {
+	if _, err := notification(scheduler.Reminder{Kind: "no_such_kind"}, time.Now()); err == nil {
 		t.Error("an unknown kind is rendered")
 	}
 }
