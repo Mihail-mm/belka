@@ -174,7 +174,7 @@ func (b *Bot) onVoice(ctx context.Context, telegramID int64, fileID string, mess
 	if err != nil {
 		return Response{}, fmt.Errorf("download Telegram voice file: %w", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return Response{}, fmt.Errorf("download Telegram voice file: HTTP %d", response.StatusCode)
 	}

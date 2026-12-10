@@ -1,3 +1,4 @@
+// Package voice uploads audio to temporary storage and transcribes it.
 package voice
 
 import (
@@ -65,7 +66,7 @@ func (t *openAITranscriber) Transcribe(ctx context.Context, audio io.Reader) (st
 	if err != nil {
 		return "", fmt.Errorf("call OpenAI transcription API: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return "", fmt.Errorf("read OpenAI transcription response: %w", err)

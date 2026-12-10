@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// ErrNoVoiceJob indicates that no voice transcription job is ready to claim.
 var ErrNoVoiceJob = errors.New("no voice transcription job")
 
 // VoiceJob is a claimed transcription job. Attempts includes this attempt.
