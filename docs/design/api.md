@@ -149,7 +149,7 @@
 | `/review` | Guided weekly review: Inbox → calendar (overdue and the next 2 weeks) → waiting for → projects → someday/maybe, then the review is recorded |
 | `/contexts` | Add / rename / delete contexts |
 | `/settings` | Language, timezone, ritual times (daily inbox processing, weekly review: on/off, day, time) |
-| `/help` | Short help |
+| `/help` | How to use the bot: capture → sort (`/inbox`) → do (the lists) → look back (rituals, `/review`), with the commands of each step; `/start` points to it |
 
 The command menu (`setMyCommands`) is published at startup in every locale.
 

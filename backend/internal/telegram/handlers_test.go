@@ -920,3 +920,17 @@ func TestIDEncodingRoundTrip(t *testing.T) {
 		t.Fatal("want an error for invalid input")
 	}
 }
+
+func TestHelp(t *testing.T) {
+	x := newHarness(t)
+	wantText(t, last(x.must(x.h.Help(t.Context(), tgUser))), i18n.StartFirst)
+
+	x.registered()
+	r := last(x.must(x.h.Help(t.Context(), tgUser)))
+	wantText(t, r, i18n.T(i18n.EN, i18n.Help))
+	for _, cmd := range menu(i18n.EN) {
+		if cmd.Command != "help" && !strings.Contains(r.Text, "/"+cmd.Command) {
+			t.Errorf("help does not mention /%s", cmd.Command)
+		}
+	}
+}
