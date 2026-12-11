@@ -130,6 +130,15 @@ func (h *Handlers) Start(ctx context.Context, telegramID int64) (Response, error
 	return send(Reply{Text: i18n.T(u.Locale, i18n.Welcome)}), nil
 }
 
+// Help explains how to use the bot.
+func (h *Handlers) Help(ctx context.Context, telegramID int64) (Response, error) {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return startFirst(err)
+	}
+	return send(Reply{Text: i18n.T(u.Locale, i18n.Help)}), nil
+}
+
 // Inbox starts clarifying from the oldest Inbox item, abandoning any unfinished dialog.
 func (h *Handlers) Inbox(ctx context.Context, telegramID int64) (Response, error) {
 	u, ok, err := h.user(ctx, telegramID)

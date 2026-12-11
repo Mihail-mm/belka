@@ -172,6 +172,8 @@ const (
 	// Command menu; list commands use the Dest* names.
 	CmdInbox  Key = "cmd_inbox"
 	CmdCancel Key = "cmd_cancel"
+	CmdHelp   Key = "cmd_help"
+	Help      Key = "help"
 
 	// Destinations shown in Moved, also list titles.
 	DestInbox    Key = "dest_inbox"
@@ -215,7 +217,7 @@ var (
 
 var catalog = map[Locale]map[Key]string{
 	RU: {
-		Welcome:         "Готово! Пишите сюда всё, что приходит в голову, — я сохраню это во «Входящие». Разобрать их — /inbox, списки — в меню команд.",
+		Welcome:         "Готово! Пишите сюда всё, что приходит в голову, — я сохраню это во «Входящие». Разобрать их — /inbox, списки — в меню команд, как всё устроено — /help.",
 		Captured:        "✓ Во входящих",
 		UnknownCommand:  "Такой команды пока нет.",
 		OnlyText:        "Пока я понимаю только текст. Голосовые — скоро.",
@@ -344,6 +346,15 @@ var catalog = map[Locale]map[Key]string{
 		KeepButton:          "Оставить →",
 		CmdInbox:            "Разобрать входящие",
 		CmdCancel:           "Остановить разбор",
+		CmdHelp:             "Как пользоваться",
+		Help: `Белка помогает выкинуть всё из головы и ничего не забыть.
+
+1. Записывайте. Любое сообщение сразу попадает во «Входящие» — без вопросов.
+2. Разбирайте. /inbox показывает записи по одной; на вопросы отвечайте кнопками. Каждая запись уходит в свой список: корзина, заметки, когда-нибудь, следующие действия (с контекстом), ожидание (кого ждём и к какому дню), календарь или проект.
+3. Делайте. /next — следующие действия по контекстам, /calendar, /waiting, /projects, /someday, /notes — остальные списки. ✓ отмечает сделанное.
+4. Оглядывайтесь. Вечером я напомню разобрать «Входящие», раз в неделю — провести обзор (/review). Время, язык и часовой пояс — в /settings, контексты — в /contexts.
+
+Если я задал вопрос, отвечайте на него через «Ответить» — иначе текст попадёт во «Входящие». /cancel прерывает разбор.`,
 
 		DestInbox:    "Входящие",
 		DestTrash:    "Корзина",
@@ -356,7 +367,7 @@ var catalog = map[Locale]map[Key]string{
 		DestProject:  "Проекты",
 	},
 	EN: {
-		Welcome:         "All set! Send me anything that comes to mind — I'll keep it in your Inbox. Sort it out with /inbox; your lists are in the command menu.",
+		Welcome:         "All set! Send me anything that comes to mind — I'll keep it in your Inbox. Sort it out with /inbox; your lists are in the command menu, and /help explains how it all works.",
 		Captured:        "✓ In your inbox",
 		UnknownCommand:  "No such command yet.",
 		OnlyText:        "For now I only understand text. Voice messages are coming soon.",
@@ -485,6 +496,15 @@ var catalog = map[Locale]map[Key]string{
 		KeepButton:          "Keep →",
 		CmdInbox:            "Sort the inbox",
 		CmdCancel:           "Stop sorting",
+		CmdHelp:             "How to use",
+		Help: `Belka helps you get everything out of your head and forget nothing.
+
+1. Capture. Any message goes straight to your Inbox — no questions asked.
+2. Sort. /inbox shows the items one by one; answer the questions with buttons. Each item goes to its list: trash, notes, someday, next actions (with a context), waiting (for whom and by when), calendar or a project.
+3. Do. /next shows next actions by context; /calendar, /waiting, /projects, /someday and /notes are the other lists. ✓ marks things done.
+4. Look back. In the evening I remind you to sort the Inbox, once a week to do a review (/review). Times, language and timezone are in /settings, contexts in /contexts.
+
+When I ask a question, answer it with "Reply" — otherwise the text goes to your Inbox. /cancel stops sorting.`,
 
 		DestInbox:    "Inbox",
 		DestTrash:    "Trash",
