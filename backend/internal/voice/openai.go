@@ -1,4 +1,4 @@
-// Package voice uploads audio to temporary storage and transcribes it.
+// Package voice transcribes captured voice messages.
 package voice
 
 import (
@@ -13,22 +13,22 @@ import (
 	"time"
 )
 
+// maxVoiceBytes is Telegram's download limit for bots; OpenAI accepts up to 25 MB.
 const maxVoiceBytes = 20_000_000
 
-type transcriber interface {
-	Transcribe(ctx context.Context, audio io.Reader) (string, error)
-}
-
-type openAITranscriber struct {
+// OpenAI transcribes audio with the OpenAI transcription API.
+type OpenAI struct {
 	apiKey string
 	client *http.Client
 }
 
-func newOpenAITranscriber(apiKey string) *openAITranscriber {
-	return &openAITranscriber{apiKey: apiKey, client: &http.Client{Timeout: 2 * time.Minute}}
+// NewOpenAI returns a transcriber using apiKey.
+func NewOpenAI(apiKey string) *OpenAI {
+	return &OpenAI{apiKey: apiKey, client: &http.Client{Timeout: 2 * time.Minute}}
 }
 
-func (t *openAITranscriber) Transcribe(ctx context.Context, audio io.Reader) (string, error) {
+// Transcribe implements Transcriber.
+func (t *OpenAI) Transcribe(ctx context.Context, audio io.Reader) (string, error) {
 	data, err := io.ReadAll(io.LimitReader(audio, maxVoiceBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read voice audio: %w", err)
@@ -72,7 +72,7 @@ func (t *openAITranscriber) Transcribe(ctx context.Context, audio io.Reader) (st
 		return "", fmt.Errorf("read OpenAI transcription response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("OpenAI transcription returned HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf("OpenAI transcription returned HTTP %d: %s", resp.StatusCode, responseBody)
 	}
 	var result struct {
 		Text string `json:"text"`

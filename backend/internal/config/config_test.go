@@ -2,18 +2,7 @@ package config
 
 import "testing"
 
-func clearVoiceConfig(t *testing.T) {
-	t.Helper()
-	for _, key := range []string{
-		"BELKA_OPENAI_API_KEY", "BELKA_R2_ACCOUNT_ID", "BELKA_R2_ACCESS_KEY_ID",
-		"BELKA_R2_SECRET_ACCESS_KEY", "BELKA_R2_VOICE_BUCKET",
-	} {
-		t.Setenv(key, "")
-	}
-}
-
 func TestLoadRequiresDatabaseURL(t *testing.T) {
-	clearVoiceConfig(t)
 	t.Setenv("BELKA_DATABASE_URL", "")
 	t.Setenv("BELKA_TELEGRAM_TOKEN", "token")
 
@@ -23,7 +12,6 @@ func TestLoadRequiresDatabaseURL(t *testing.T) {
 }
 
 func TestLoadRequiresTelegramToken(t *testing.T) {
-	clearVoiceConfig(t)
 	t.Setenv("BELKA_DATABASE_URL", "postgres://localhost/belka")
 	t.Setenv("BELKA_TELEGRAM_TOKEN", "")
 
@@ -33,7 +21,6 @@ func TestLoadRequiresTelegramToken(t *testing.T) {
 }
 
 func TestLoadDefaultsHTTPAddr(t *testing.T) {
-	clearVoiceConfig(t)
 	t.Setenv("BELKA_DATABASE_URL", "postgres://localhost/belka")
 	t.Setenv("BELKA_TELEGRAM_TOKEN", "token")
 	t.Setenv("BELKA_HTTP_ADDR", "")

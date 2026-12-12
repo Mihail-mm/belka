@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"time"
 
@@ -14,68 +15,62 @@ import (
 )
 
 const (
-	maxAttempts     = 3
-	pollInterval    = 3 * time.Second
-	staleJobWindow  = 5 * time.Minute
-	requeueInterval = time.Minute
+	maxAttempts  = 3
+	retryStep    = 30 * time.Second // the n-th failure is retried after n steps
+	pollInterval = 2 * time.Second
+	// maxTranscriptRunes keeps the reply under Telegram's 4096-character message limit.
+	maxTranscriptRunes = 3500
 )
 
-type queue interface {
-	ClaimVoice(context.Context) (gtd.VoiceJob, error)
-	RequeueStaleVoice(context.Context, time.Duration) error
-	CompleteVoice(context.Context, uuid.UUID, string) (gtd.VoiceDelivery, error)
-	FailVoice(context.Context, uuid.UUID, time.Time, bool) (gtd.VoiceDelivery, error)
-	VoiceCleanupKeys(context.Context, int) ([]string, error)
-	VoiceObjectDeleted(context.Context, string) error
-	VoiceDeliveries(context.Context, int) ([]gtd.VoiceDelivery, error)
-	MarkVoiceNotified(context.Context, int64, int) error
+// Queue holds the voice messages waiting for transcription.
+type Queue interface {
+	ClaimVoice(ctx context.Context) (gtd.VoiceJob, error)
+	CompleteVoice(ctx context.Context, itemID uuid.UUID, transcript string) error
+	RetryVoice(ctx context.Context, itemID uuid.UUID, retryAt time.Time) error
+	DropVoice(ctx context.Context, itemID uuid.UUID) error
 }
 
-type notifier interface {
-	EditVoiceAcknowledgement(context.Context, int64, int, string) error
+// Telegram downloads voice messages and replies to them.
+type Telegram interface {
+	DownloadFile(ctx context.Context, fileID string) (io.ReadCloser, error)
+	Reply(ctx context.Context, chatID int64, messageID int, text string) error
 }
 
-// Worker processes pending voice items and performs retryable R2 cleanup.
+// Transcriber turns audio into text.
+type Transcriber interface {
+	Transcribe(ctx context.Context, audio io.Reader) (string, error)
+}
+
+// Worker transcribes captured voice messages in the background, so capture never waits for it.
 type Worker struct {
-	queue       queue
-	objects     ObjectStore
-	transcriber transcriber
-	notifier    notifier
+	queue       Queue
+	telegram    Telegram
+	transcriber Transcriber
 	logger      *slog.Logger
-	clock       func() time.Time
+	now         func() time.Time
 }
 
-// NewWorker constructs the asynchronous speech-to-text worker.
-func NewWorker(q queue, objects ObjectStore, apiKey string, notify notifier, logger *slog.Logger) *Worker {
-	return &Worker{queue: q, objects: objects, transcriber: newOpenAITranscriber(apiKey), notifier: notify, logger: logger, clock: time.Now}
+// NewWorker returns a worker transcribing the voice messages of q.
+func NewWorker(q Queue, tg Telegram, t Transcriber, logger *slog.Logger) *Worker {
+	return &Worker{queue: q, telegram: tg, transcriber: t, logger: logger, now: time.Now}
 }
 
-// Run polls for pending work until ctx is cancelled.
+// Run transcribes voice messages as they arrive until ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) {
-	if err := w.queue.RequeueStaleVoice(ctx, staleJobWindow); err != nil && ctx.Err() == nil {
-		w.logger.Error("requeue stale voice jobs", "err", err)
-	}
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
-	requeueTicker := time.NewTicker(requeueInterval)
-	defer requeueTicker.Stop()
 	for {
-		w.processAvailable(ctx)
-		w.cleanupObjects(ctx)
-		w.deliverCompleted(ctx)
+		w.drain(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-		case <-requeueTicker.C:
-			if err := w.queue.RequeueStaleVoice(ctx, staleJobWindow); err != nil && ctx.Err() == nil {
-				w.logger.Error("requeue stale voice jobs", "err", err)
-			}
 		}
 	}
 }
 
-func (w *Worker) processAvailable(ctx context.Context) {
+// drain transcribes every voice message that is due.
+func (w *Worker) drain(ctx context.Context) {
 	for ctx.Err() == nil {
 		job, err := w.queue.ClaimVoice(ctx)
 		if errors.Is(err, gtd.ErrNoVoiceJob) {
@@ -83,85 +78,54 @@ func (w *Worker) processAvailable(ctx context.Context) {
 		}
 		if err != nil {
 			if ctx.Err() == nil {
-				w.logger.Error("claim voice transcription", "err", err)
+				w.logger.Error("claim voice message", "err", err)
 			}
 			return
 		}
-		w.process(ctx, job)
+		if err := w.process(ctx, job); err != nil && ctx.Err() == nil {
+			w.logger.Error("voice message", "item_id", job.ItemID, "err", err)
+		}
 	}
 }
 
-func (w *Worker) process(ctx context.Context, job gtd.VoiceJob) {
-	audio, err := w.objects.Get(ctx, job.ObjectKey)
-	if err == nil {
-		var transcript string
-		transcript, err = w.transcriber.Transcribe(ctx, audio)
-		if closeErr := audio.Close(); err == nil {
-			err = closeErr
-		}
-		if err == nil {
-			if _, saveErr := w.queue.CompleteVoice(ctx, job.ItemID, transcript); saveErr != nil {
-				w.logger.Error("save voice transcript", "item_id", job.ItemID, "err", saveErr)
-			}
-			return
-		}
+func (w *Worker) process(ctx context.Context, job gtd.VoiceJob) error {
+	transcript, err := w.transcribe(ctx, job.FileID)
+	if ctx.Err() != nil {
+		return ctx.Err() // shutting down: the lease runs out and the message is claimed again
 	}
-	final := job.Attempts >= maxAttempts
-	retryAt := w.clock().Add(time.Duration(job.Attempts*15) * time.Second)
-	if final {
-		retryAt = w.clock()
-	}
-	if _, updateErr := w.queue.FailVoice(ctx, job.ItemID, retryAt, final); updateErr != nil {
-		w.logger.Error("update voice transcription failure", "item_id", job.ItemID, "err", updateErr)
-		return
-	}
-	w.logger.Error("transcribe voice message", "item_id", job.ItemID, "attempt", job.Attempts, "final", final, "err", err)
-}
-
-func (w *Worker) deliverCompleted(ctx context.Context) {
-	deliveries, err := w.queue.VoiceDeliveries(ctx, 50)
 	if err != nil {
-		w.logger.Error("list voice acknowledgements", "err", err)
-		return
+		return w.fail(ctx, job, err)
 	}
-	for _, d := range deliveries {
-		text := i18n.T(i18n.Locale(d.Locale), i18n.VoiceFailed)
-		if d.Status == "done" {
-			text = i18n.T(i18n.Locale(d.Locale), i18n.VoiceTranscribed)
-			text = fmt.Sprintf(text, truncateTranscript(d.Content, 3500))
-		}
-		if err := w.notifier.EditVoiceAcknowledgement(ctx, d.ChatID, d.MessageID, text); err != nil {
-			if ctx.Err() == nil {
-				w.logger.Error("edit voice acknowledgement", "message_id", d.MessageID, "err", err)
-			}
-			continue
-		}
-		if err := w.queue.MarkVoiceNotified(ctx, d.ChatID, d.MessageID); err != nil {
-			w.logger.Error("mark voice acknowledgement", "message_id", d.MessageID, "err", err)
-		}
+	if err := w.queue.CompleteVoice(ctx, job.ItemID, transcript); err != nil {
+		return err
 	}
+	text := fmt.Sprintf(i18n.T(job.Locale, i18n.VoiceTranscribed), truncate(transcript, maxTranscriptRunes))
+	return w.telegram.Reply(ctx, job.TelegramID, job.MessageID, text)
 }
 
-func (w *Worker) cleanupObjects(ctx context.Context) {
-	keys, err := w.queue.VoiceCleanupKeys(ctx, 100)
+func (w *Worker) transcribe(ctx context.Context, fileID string) (string, error) {
+	audio, err := w.telegram.DownloadFile(ctx, fileID)
 	if err != nil {
-		w.logger.Error("list voice objects to clean up", "err", err)
-		return
+		return "", err
 	}
-	for _, key := range keys {
-		if err := w.objects.Delete(ctx, key); err != nil {
-			if ctx.Err() == nil {
-				w.logger.Error("delete temporary voice object", "err", err)
-			}
-			continue
-		}
-		if err := w.queue.VoiceObjectDeleted(ctx, key); err != nil {
-			w.logger.Error("clear temporary voice object key", "err", err)
-		}
-	}
+	defer func() { _ = audio.Close() }()
+	return w.transcriber.Transcribe(ctx, audio)
 }
 
-func truncateTranscript(text string, maxRunes int) string {
+// fail retries the voice message later, or after the last attempt drops it and tells the user.
+func (w *Worker) fail(ctx context.Context, job gtd.VoiceJob, cause error) error {
+	attempt := job.Attempts + 1
+	w.logger.Error("transcribe voice message", "item_id", job.ItemID, "attempt", attempt, "err", cause)
+	if attempt < maxAttempts {
+		return w.queue.RetryVoice(ctx, job.ItemID, w.now().Add(time.Duration(attempt)*retryStep))
+	}
+	if err := w.queue.DropVoice(ctx, job.ItemID); err != nil {
+		return err
+	}
+	return w.telegram.Reply(ctx, job.TelegramID, job.MessageID, i18n.T(job.Locale, i18n.VoiceFailed))
+}
+
+func truncate(text string, maxRunes int) string {
 	runes := []rune(text)
 	if len(runes) <= maxRunes {
 		return text

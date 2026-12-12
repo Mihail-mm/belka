@@ -52,16 +52,6 @@ sudoedit /etc/belka/runtime.env
 sudoedit /etc/belka/backup.env
 ```
 
-Voice transcription is optional. To enable it, create a **separate private R2 bucket**
-for voice messages (do not reuse the Restic backup bucket), issue bucket-scoped R2
-credentials with object read/write access, and configure a one-day lifecycle expiry
-for orphaned objects. The application deletes each audio object immediately after
-transcription; lifecycle expiry is a fallback. Add the OpenAI API key and these
-values to `/etc/belka/runtime.env`: `BELKA_OPENAI_API_KEY`, `BELKA_R2_ACCOUNT_ID`,
-`BELKA_R2_ACCESS_KEY_ID`, `BELKA_R2_SECRET_ACCESS_KEY`, and `BELKA_R2_VOICE_BUCKET`.
-If all five are blank, text capture keeps working and voice input stays disabled; a
-partially filled configuration prevents startup. Keep the environment file root-only.
-
 Generate the PostgreSQL password from URL-safe characters so it can also appear in
 the database connection URL: `openssl rand -base64 36 | tr '+/' '-_' | tr -d '=\n'`.
 Use a URL-safe value for `RESTIC_PASSWORD` as well, and save it in a password
@@ -133,13 +123,6 @@ configuration and enter the token and a unique URL-safe database password:
    `openssl rand -base64 36 | tr '+/' '-_' | tr -d '=\n'` and enter it in
    `STAGING_POSTGRES_PASSWORD`.
 
-   Voice transcription on staging is optional and should use a separate private
-   bucket and bucket-scoped credentials from production. Configure
-   `STAGING_OPENAI_API_KEY`, `STAGING_R2_ACCOUNT_ID`, `STAGING_R2_ACCESS_KEY_ID`,
-   `STAGING_R2_SECRET_ACCESS_KEY`, and `STAGING_R2_VOICE_BUCKET` in
-   `/etc/belka/staging.env` to enable it. Apply a one-day lifecycle expiry to that
-   staging bucket as well.
-
 2. Install the staging-only Compose file, deploy script, account, and sudo rule:
 
    ```sh
@@ -188,6 +171,22 @@ The staging database persists between deployments and receives that version's
 migrations. Reset it only if its test data is disposable; never point staging at
 the production database. Production and staging use separate Compose projects and
 volumes.
+
+## Voice capture
+
+Voice messages are transcribed with OpenAI when an API key is set; without it the bot
+answers that it understands only text. The audio is not stored by Belka: the worker
+downloads it from Telegram by its `file_id` when it transcribes it and sends it to
+OpenAI. Use a separate key for staging.
+
+1. Add the key to the root-only environment file: `BELKA_OPENAI_API_KEY` in
+   `/etc/belka/runtime.env`, or `STAGING_OPENAI_API_KEY` in `/etc/belka/staging.env`.
+2. The Compose files pass the key since voice capture was added. Deploys do not update
+   the installed Compose file, so install it once from a checkout of that version:
+   `sudo bash deploy/install-host.sh` (production) or
+   `sudo bash deploy/install-staging-host.sh` (staging).
+3. Deploy, then check the log: `voice capture is off: BELKA_OPENAI_API_KEY is not set`
+   means the key did not reach the container.
 
 ## First automated deployment check
 

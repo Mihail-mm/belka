@@ -54,19 +54,18 @@ func run(logger *slog.Logger) error {
 
 	sched := scheduler.New(scheduler.NewPGStore(pool), logger)
 	gtdService := gtd.NewService(pool, sched)
-	var voiceStore voice.ObjectStore
-	if cfg.VoiceEnabled {
-		voiceStore = voice.NewR2Store(cfg.R2AccountID, cfg.R2AccessKeyID, cfg.R2SecretKey, cfg.R2VoiceBucket)
-	} else {
-		logger.Warn("voice input disabled: OpenAI and R2 settings are not configured")
+	voiceEnabled := cfg.OpenAIAPIKey != ""
+	if !voiceEnabled {
+		logger.Warn("voice capture is off: BELKA_OPENAI_API_KEY is not set")
 	}
 	handlers := telegram.NewHandlers(
 		identity.NewService(pool, sched),
 		gtdService,
 		settings.NewService(pool, sched),
 		telegram.NewPGDialogs(pool),
+		voiceEnabled,
 	)
-	tgBot, err := telegram.NewBot(ctx, cfg.TelegramToken, handlers, logger, voiceStore)
+	tgBot, err := telegram.NewBot(ctx, cfg.TelegramToken, handlers, logger)
 	if err != nil {
 		return err
 	}
@@ -92,8 +91,8 @@ func run(logger *slog.Logger) error {
 		sched.Run(ctx, tgBot)
 	}()
 	voiceDone := make(chan struct{})
-	if cfg.VoiceEnabled {
-		worker := voice.NewWorker(gtdService, voiceStore, cfg.OpenAIAPIKey, tgBot, logger)
+	if voiceEnabled {
+		worker := voice.NewWorker(gtdService, tgBot, voice.NewOpenAI(cfg.OpenAIAPIKey), logger)
 		go func() {
 			defer close(voiceDone)
 			worker.Run(ctx)
