@@ -1,6 +1,9 @@
 package i18n
 
-import "testing"
+import (
+	"testing"
+	"unicode/utf8"
+)
 
 // Every locale must define exactly the same keys, each with a non-empty text.
 func TestCatalogIsComplete(t *testing.T) {
@@ -25,6 +28,18 @@ func TestCatalogIsComplete(t *testing.T) {
 			if Weekdays[l][d] == "" || WeekdaysShort[l][d] == "" {
 				t.Errorf("locale %q has no name for weekday %d", l, d)
 			}
+		}
+	}
+}
+
+// Telegram rejects longer bot descriptions, and the bot would then fail to start.
+func TestBotDescriptionsFitTelegramLimits(t *testing.T) {
+	for _, l := range Locales {
+		if n := utf8.RuneCountInString(T(l, BotDescription)); n > 512 {
+			t.Errorf("locale %q: description has %d characters, Telegram allows 512", l, n)
+		}
+		if n := utf8.RuneCountInString(T(l, BotShortDescription)); n > 120 {
+			t.Errorf("locale %q: short description has %d characters, Telegram allows 120", l, n)
 		}
 	}
 }

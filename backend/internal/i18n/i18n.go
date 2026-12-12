@@ -180,6 +180,10 @@ const (
 	CmdHelp   Key = "cmd_help"
 	Help      Key = "help"
 
+	// Bot profile: the description is shown in an empty chat before Start, the short one on the profile page.
+	BotDescription      Key = "bot_description"
+	BotShortDescription Key = "bot_short_description"
+
 	// Destinations shown in Moved, also list titles.
 	DestInbox    Key = "dest_inbox"
 	DestTrash    Key = "dest_trash"
@@ -357,6 +361,8 @@ var catalog = map[Locale]map[Key]string{
 		CmdInbox:            "Разобрать входящие",
 		CmdCancel:           "Остановить разбор",
 		CmdHelp:             "Как пользоваться",
+		BotDescription:      "Белка — личный помощник по методу GTD. Пишите или надиктовывайте всё, что приходит в голову, — я сохраню это во «Входящие». Потом помогу разобрать: следующие действия по контекстам, проекты, ожидание, календарь с напоминаниями и еженедельный обзор. Нажмите «Старт», чтобы начать.",
+		BotShortDescription: "Личный GTD-помощник: записывайте мысли текстом или голосом, разбирайте их по спискам и ничего не забывайте.",
 		Help: `Белка помогает выкинуть всё из головы и ничего не забыть.
 
 1. Записывайте. Любое сообщение сразу попадает во «Входящие» — без вопросов.
@@ -512,6 +518,8 @@ var catalog = map[Locale]map[Key]string{
 		CmdInbox:            "Sort the inbox",
 		CmdCancel:           "Stop sorting",
 		CmdHelp:             "How to use",
+		BotDescription:      "Belka is a personal assistant for the GTD method. Type or dictate anything that comes to mind — I'll keep it in your Inbox. Then I'll help you sort it: next actions by context, projects, waiting for, a calendar with reminders and a weekly review. Press Start to begin.",
+		BotShortDescription: "Personal GTD assistant: capture thoughts by text or voice, sort them into lists and forget nothing.",
 		Help: `Belka helps you get everything out of your head and forget nothing.
 
 1. Capture. Any message goes straight to your Inbox — no questions asked.

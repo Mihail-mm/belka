@@ -46,6 +46,9 @@ func NewBot(ctx context.Context, token string, handlers *Handlers, logger *slog.
 	if err := b.setMenu(ctx); err != nil {
 		return nil, err
 	}
+	if err := b.setDescriptions(ctx); err != nil {
+		return nil, err
+	}
 	return b, nil
 }
 
@@ -58,6 +61,26 @@ func (b *Bot) setMenu(ctx context.Context) error {
 	}
 	if _, err := b.api.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: menu(i18n.EN)}); err != nil {
 		return fmt.Errorf("telegram setMyCommands default: %w", err)
+	}
+	return nil
+}
+
+// setDescriptions publishes the bot's descriptions in every locale; English is the default for other languages.
+func (b *Bot) setDescriptions(ctx context.Context) error {
+	for _, l := range i18n.Locales {
+		if err := b.setDescription(ctx, l, string(l)); err != nil {
+			return err
+		}
+	}
+	return b.setDescription(ctx, i18n.EN, "")
+}
+
+func (b *Bot) setDescription(ctx context.Context, l i18n.Locale, languageCode string) error {
+	if _, err := b.api.SetMyDescription(ctx, &bot.SetMyDescriptionParams{Description: i18n.T(l, i18n.BotDescription), LanguageCode: languageCode}); err != nil {
+		return fmt.Errorf("telegram setMyDescription %q: %w", languageCode, err)
+	}
+	if _, err := b.api.SetMyShortDescription(ctx, &bot.SetMyShortDescriptionParams{ShortDescription: i18n.T(l, i18n.BotShortDescription), LanguageCode: languageCode}); err != nil {
+		return fmt.Errorf("telegram setMyShortDescription %q: %w", languageCode, err)
 	}
 	return nil
 }
