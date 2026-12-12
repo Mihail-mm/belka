@@ -2,6 +2,7 @@
 Description=Belka PostgreSQL backup (%i)
 Wants=docker.service
 After=docker.service
+OnFailure=belka-alert@%n.service
 
 [Service]
 Type=oneshot

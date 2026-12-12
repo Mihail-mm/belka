@@ -1,0 +1,9 @@
+[Unit]
+Description=Belka failure alert for %i
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/belka/runtime.env
+ExecStart=/usr/local/sbin/belka-alert %i
+User=root
+Group=root

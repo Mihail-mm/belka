@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+failed_unit=${1:?usage: belka-alert <failed unit>}
+: "${BELKA_TELEGRAM_TOKEN:?set BELKA_TELEGRAM_TOKEN in /etc/belka/runtime.env}"
+: "${BELKA_ALERT_CHAT_ID:?set BELKA_ALERT_CHAT_ID in /etc/belka/runtime.env}"
+
+text="Belka on $(hostname): $failed_unit failed. Check: journalctl -u $failed_unit"
+
+# The token goes through a curl config on stdin so it does not show up in ps.
+printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$BELKA_TELEGRAM_TOKEN" \
+  | curl --config - --fail --silent --show-error --max-time 20 --output /dev/null \
+    --data-urlencode "chat_id=$BELKA_ALERT_CHAT_ID" \
+    --data-urlencode "text=$text"
