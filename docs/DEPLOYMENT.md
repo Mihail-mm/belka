@@ -222,7 +222,7 @@ merge to `main` as the smoke check:
 4. Confirm the snapshot repository is readable and contains the pre-deploy snapshot:
 
    ```sh
-   sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic snapshots --tag predeploy
+   sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic --no-cache snapshots --tag predeploy
    ```
 
    If no snapshot appears, inspect the deploy job log and the backup service before
@@ -245,12 +245,14 @@ If any backup run fails (daily, pre-deploy, or prune), systemd starts
 sudo systemctl start belka-alert@test.service
 ```
 
-Check the timer with:
+Check the timer with the commands below. They run restic in a transient unit without
+`$HOME`, and restic exits with an error when it cannot locate its cache directory,
+so manual restic commands pass `--no-cache`.
 
 ```sh
 systemctl list-timers belka-backup.timer
-sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic snapshots
-sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic check
+sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic --no-cache snapshots
+sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic --no-cache check
 ```
 
 Periodically restore a snapshot into a separate temporary database to verify the
@@ -263,7 +265,7 @@ recovery has been checked:
 ```sh
 set -o pipefail
 sudo install -d -m 700 /root/belka-restore
-sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic dump latest belka.dump \
+sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic --no-cache dump latest belka.dump \
   | sudo tee /root/belka-restore/belka.dump >/dev/null
 sudo sh -c 'docker compose --env-file /etc/belka/runtime.env --env-file /var/lib/belka/image.env -f /opt/belka/compose.yml exec -T postgres createdb -U belka belka_restore'
 sudo sh -c 'docker compose --env-file /etc/belka/runtime.env --env-file /var/lib/belka/image.env -f /opt/belka/compose.yml exec -T postgres pg_restore -U belka -d belka_restore < /root/belka-restore/belka.dump'
