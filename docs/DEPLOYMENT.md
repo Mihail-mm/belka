@@ -77,8 +77,7 @@ The deploy account can only invoke the root-owned deploy script through sudo; it
 not added to the Docker group.
 
 Before enabling automated deploys, log in to GHCR on the VPS if the package is
-private, start the database, and perform the initial app deployment. Use the SHA of
-the latest successful `image` job:
+private, then perform the initial deployment:
 
 ```sh
 # If GHCR is private, use a GitHub token with read:packages only:
@@ -86,20 +85,28 @@ read -rp 'GitHub username: ' ghcr_user
 read -rsp 'GHCR read token: ' ghcr_token; printf '\n'
 printf '%s' "$ghcr_token" | sudo docker login ghcr.io -u "$ghcr_user" --password-stdin
 unset ghcr_token
-sudo docker compose --env-file /etc/belka/runtime.env -f /opt/belka/compose.yml up -d postgres
-sudo docker compose --env-file /etc/belka/runtime.env -f /opt/belka/compose.yml ps
 ```
 
-For the first app start, replace `SHA` with the 40-character tag from the successful
-`image` job:
+The Compose files have no default image: every compose command needs `BELKA_IMAGE`,
+which the deploy script records in `/var/lib/belka/image.env` (staging:
+`/var/lib/belka-staging/image.env`). Pass that file as a second `--env-file` for
+manual commands. For the first start, replace `SHA` with the 40-character tag from
+the successful `image` job:
 
 ```sh
-sudo env BELKA_IMAGE=ghcr.io/mihail-mm/belka:SHA docker compose --env-file /etc/belka/runtime.env -f /opt/belka/compose.yml up -d belka
+printf 'BELKA_IMAGE=ghcr.io/mihail-mm/belka:%s\n' 'SHA' | sudo tee /var/lib/belka/image.env
+sudo docker compose --env-file /etc/belka/runtime.env --env-file /var/lib/belka/image.env -f /opt/belka/compose.yml up -d
 curl --fail http://127.0.0.1:8080/readyz
-printf '%s\n' 'SHA' | sudo tee /var/lib/belka/current-image
 ```
 
-After that, every successful merge to `main` is deployed automatically.
+After that, every successful merge to `main` is deployed automatically. The deploy
+script accepts a release only if `/readyz` answers within 30 seconds and the container
+then stays ready, without restarts, for 30 more seconds; otherwise it restores the
+previous image.
+
+Deploys do not update the installed Compose files and scripts. When a change touches
+`deploy/`, run `sudo bash deploy/install-host.sh` (and
+`sudo bash deploy/install-staging-host.sh`) from a checkout of that version.
 
 ## Isolated staging bot
 
@@ -164,7 +171,7 @@ configuration and enter the token and a unique URL-safe database password:
 
    ```sh
    curl --fail http://127.0.0.1:8081/readyz
-   sudo cat /var/lib/belka-staging/current-image
+   sudo cat /var/lib/belka-staging/image.env
    ```
 
 The staging database persists between deployments and receives that version's
@@ -205,11 +212,11 @@ merge to `main` as the smoke check:
 
    ```sh
    curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}\n' http://127.0.0.1:8080/readyz
-   sudo cat /var/lib/belka/current-image
+   sudo cat /var/lib/belka/image.env
    ```
 
-   Readiness should return `200`; the image file should contain the commit SHA from
-   the deploy job.
+   Readiness should return `200`; the image file should contain the image tagged with
+   the commit SHA from the deploy job.
 4. Confirm the snapshot repository is readable and contains the pre-deploy snapshot:
 
    ```sh
@@ -246,8 +253,8 @@ set -o pipefail
 sudo install -d -m 700 /root/belka-restore
 sudo systemd-run --quiet --wait --pipe -p EnvironmentFile=/etc/belka/backup.env /usr/local/bin/restic dump latest belka.dump \
   | sudo tee /root/belka-restore/belka.dump >/dev/null
-sudo sh -c 'docker compose --env-file /etc/belka/runtime.env -f /opt/belka/compose.yml exec -T postgres createdb -U belka belka_restore'
-sudo sh -c 'docker compose --env-file /etc/belka/runtime.env -f /opt/belka/compose.yml exec -T postgres pg_restore -U belka -d belka_restore < /root/belka-restore/belka.dump'
+sudo sh -c 'docker compose --env-file /etc/belka/runtime.env --env-file /var/lib/belka/image.env -f /opt/belka/compose.yml exec -T postgres createdb -U belka belka_restore'
+sudo sh -c 'docker compose --env-file /etc/belka/runtime.env --env-file /var/lib/belka/image.env -f /opt/belka/compose.yml exec -T postgres pg_restore -U belka -d belka_restore < /root/belka-restore/belka.dump'
 ```
 
 Run the app's read-only/control queries against `belka_restore`, then remove the

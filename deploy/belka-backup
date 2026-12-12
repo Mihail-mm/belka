@@ -4,6 +4,7 @@ set -Eeuo pipefail
 mode=${1:-}
 runtime_env=/etc/belka/runtime.env
 compose_file=/opt/belka/compose.yml
+image_env=/var/lib/belka/image.env
 
 if [[ ${EUID} -ne 0 ]]; then
   echo "Run as root through systemd." >&2
@@ -17,10 +18,11 @@ case "$mode" in
   daily|predeploy)
     test -r "$runtime_env"
     test -r "$compose_file"
+    test -r "$image_env"
     tag=$mode
     restic backup --stdin-filename belka.dump --tag "$tag" \
       --stdin-from-command -- docker compose --env-file "$runtime_env" \
-      -f "$compose_file" exec -T postgres pg_dump -U belka -d belka --format=custom
+      --env-file "$image_env" -f "$compose_file" exec -T postgres pg_dump -U belka -d belka --format=custom
     if [[ "$mode" == daily ]]; then
       systemctl restart belka-backup@prune.service
     fi
