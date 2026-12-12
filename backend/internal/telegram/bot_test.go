@@ -1,6 +1,12 @@
 package telegram
 
-import "testing"
+import (
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/go-telegram/bot/models"
+)
 
 func TestCommand(t *testing.T) {
 	usernames := []string{"belka_bot", "belka_alias_bot"}
@@ -26,5 +32,20 @@ func TestCommand(t *testing.T) {
 		if got := command(tt.text, usernames); got != tt.want {
 			t.Errorf("command(%q) = %q, want %q", tt.text, got, tt.want)
 		}
+	}
+}
+
+// go-telegram/bot runs handlers in goroutines without recover: a panic in one
+// update must be logged, not crash the bot for every user.
+func TestDispatchRecoversFromPanic(t *testing.T) {
+	var logs strings.Builder
+	b := &Bot{logger: slog.New(slog.NewTextHandler(&logs, nil))} // nil handlers: any update panics
+	b.dispatch(t.Context(), nil, &models.Update{ID: 7, Message: &models.Message{
+		Chat: models.Chat{Type: models.ChatTypePrivate},
+		From: &models.User{ID: 1},
+		Text: "/start",
+	}})
+	if !strings.Contains(logs.String(), "panic") || !strings.Contains(logs.String(), "update_id=7") {
+		t.Fatalf("log = %q, want the panic with the update ID", logs.String())
 	}
 }

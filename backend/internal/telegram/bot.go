@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"strings"
 
 	"github.com/go-telegram/bot"
@@ -78,6 +79,13 @@ func (b *Bot) Run(ctx context.Context) {
 }
 
 func (b *Bot) dispatch(ctx context.Context, _ *bot.Bot, update *models.Update) {
+	// go-telegram/bot runs handlers in goroutines without recover, so a panic would
+	// crash the bot for every user, and the update would crash it again after a restart.
+	defer func() {
+		if p := recover(); p != nil {
+			b.logger.Error("panic handling update", "update_id", update.ID, "panic", p, "stack", string(debug.Stack()))
+		}
+	}()
 	switch {
 	case update.Message != nil:
 		b.onMessage(ctx, update.Message)
