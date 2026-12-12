@@ -54,7 +54,7 @@ Add-on (later): time log ("хронометраж") for recording what was done.
 |-------|----------|
 | Backend | Go |
 | Frontends | Telegram bot (MVP) → React web → mobile app |
-| DB | Managed PostgreSQL with pgvector (candidate: Neon, Frankfurt, free tier for MVP) |
+| DB | PostgreSQL 17 with pgvector in a container on the same VPS; encrypted restic backups to Cloudflare R2 |
 | Repo | Monorepo |
 | Tenancy | Multi-user from day one (every row owned by `user_id`) |
 | i18n | RU + EN from day one, user-selectable |
@@ -63,7 +63,7 @@ Add-on (later): time log ("хронометраж") for recording what was done.
 | Assistant actions | Performs actions; confirmation policy is a per-user, per-action-type setting (`ask` / `auto` / `off`) in the DB. Defaults: `ask` for anything sent on the user's behalf or destructive |
 | Settings | User and system settings in the DB, applied at runtime without restarts |
 | Telegram chats | Full scope incl. userbot (MTProto); ban risk accepted for the author's account |
-| Infra | Kubernetes, as cheap to run as possible; budget "as low as possible" |
+| Infra | One Webdock VPS with Docker Compose (production and staging); budget "as low as possible" |
 | License | Proprietary (closed); repo stays **public** for now with an "All rights reserved" LICENSE |
 | Process | GitHub Issues/Projects, best practices (CI, linters, tests, ADRs) |
 | Language | Code and docs in English |
@@ -77,11 +77,11 @@ Add-on (later): time log ("хронометраж") for recording what was done.
   `clarify` (processing flow), `scheduler` (reminders, reviews), `transcription`, `i18n`, later `llm`, `kb`, `tgchats`, `goals`.
 - Adapters: Telegram Bot API (long polling in MVP — no domain or TLS needed), STT provider, Postgres.
 - Background jobs/reminders: no extra infra (Redis etc.). The scheduler keeps due reminders in memory and touches the DB
-  only on changes, so the serverless DB can scale to zero (constant polling would burn the free tier — see research doc).
+  only on changes instead of polling it.
 - Runtime settings: written through the `settings` service, which updates its in-process cache on write. No `LISTEN/NOTIFY`:
-  a permanent listening connection would keep the serverless DB awake, and with one replica there is no one else to notify.
-- Single replica is a hard constraint (`replicas: 1`, `strategy: Recreate`): Telegram allows one `getUpdates` consumer,
-  and the scheduler timer must exist once.
+  with one replica there is no one else to notify.
+- Single replica is a hard constraint (one `belka` container per environment; a deploy replaces it): Telegram allows
+  one `getUpdates` consumer, and the scheduler timer must exist once.
 - Interfaces kept provider-agnostic (`Transcriber`, `LLM`, `Notifier`) so providers can be swapped by config.
 
 Detailed design (draft):
@@ -96,19 +96,26 @@ Monorepo layout (approved):
 /backend      Go module (cmd/, internal/<module>/, migrations/)
 /web          React (later)
 /mobile       (later)
-/deploy       k8s manifests / Helm or Kustomize, local dev (docker compose)
+/deploy       Compose files, deploy/backup scripts and systemd units for the VPS, local dev (docker compose)
 /docs         PLAN.md, design/, adr/, research/
 ```
 
-## 5. Infrastructure (proposal)
+## 5. Infrastructure (current)
 
-- One cheap VPS running **k3s** (single node): real Kubernetes with minimal overhead. Managed k8s is
-  likely too expensive for the budget. **[RESEARCH]** VPS providers and prices (EU, close to Georgia).
-- Postgres: **cheap managed DB** (backups handled by the provider). Must support pgvector (needed for RAG) and be close to the VPS. **[RESEARCH]** providers and prices.
+Operating details are in [docs/DEPLOYMENT.md](DEPLOYMENT.md).
+
+- One Webdock VPS (Ubuntu 24.04) with **Docker Compose**; no Kubernetes. Production and an isolated staging bot run
+  side by side as separate Compose projects, each with its own bot token and database.
+- Postgres: `pgvector/pgvector:pg17` in a container with a local volume, not exposed outside the host.
+- Backups: `pg_dump` streamed into **restic** on Cloudflare R2, encrypted. Daily (kept 14 days) and before every
+  production deploy (last 10 kept); a failed pre-deploy backup stops the deploy, and any failed backup sends a Telegram
+  alert to the admin.
 - No domain needed for the MVP (bot uses long polling). Needed later for web and webhooks. **[RESEARCH]** cheapest option.
-- CI: GitHub Actions (lint, test, build image → GHCR).
-- CD (approved): MVP — Helm chart deployed by a `make deploy` from the laptop; after MVP — GitOps with Flux (lighter than ArgoCD on a small VPS, and the cluster pulls changes, so no cluster credentials in GitHub).
-- Secrets: **Sealed Secrets** (encrypted manifests committed to git, decrypted by the in-cluster controller). No Vault.
+- CI: GitHub Actions (lint, test, build image → GHCR, tagged with the commit SHA only).
+- CD: a merge to `main` deploys production over SSH as a restricted account that may only run the root-owned deploy
+  script. The script pins the image by SHA, waits for `/readyz` and 30 more seconds of stable uptime, and rolls back to
+  the previous image otherwise. Staging is deployed manually from any ref via a `workflow_dispatch` workflow.
+- Secrets: root-only env files under `/etc/belka/` on the VPS; deploy SSH keys in GitHub Environments. No Vault.
   Per-user secrets (Telegram userbot sessions, OAuth tokens) are encrypted at the application level in the DB — design in an ADR later.
 
 ## 6. Roadmap
@@ -134,7 +141,7 @@ Deadline: **MVP by 2026-12-31**. Capacity: ~5 h/day (~130 h until the deadline).
 - Waiting-list follow-ups.
 
 ### Stage 3 — Ship (≈ Dec 28–31)
-- Deploy to the VPS (k3s) + managed Postgres, basic monitoring/logs, onboarding for friends.
+- Deploy to the VPS (Docker Compose, Postgres on the same host, backups to R2), basic monitoring/logs, onboarding for friends.
 
 ### After MVP (2027, order to be agreed)
 1. Goals, progress, daily plan vs actual, time log, Google Calendar sync.
@@ -152,7 +159,9 @@ Deadline: **MVP by 2026-12-31**. Capacity: ~5 h/day (~130 h until the deadline).
   privacy/legal concern once friends or paying users are involved. Keep it opt-in and per-user.
 - **Public repo + proprietary license**: code is visible to everyone; never commit secrets, add a LICENSE file making the terms explicit.
 - **Course content is copyrighted**: use it to design the logic only; do not copy it into the repo.
-- **Single VPS** = single point of failure; accepted for the first months (DB is managed, so data survives).
+- **Single VPS** = single point of failure for both the bot and the database; accepted for the first months. Data
+  survives through the off-site backups, but a host loss can cost up to a day of changes (last daily or pre-deploy
+  snapshot) plus the time to rebuild the host.
 
 ## 8. Open questions
 
