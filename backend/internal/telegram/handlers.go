@@ -27,6 +27,7 @@ type Identity interface {
 // GTD captures, clarifies, lists and completes items.
 type GTD interface {
 	CaptureText(ctx context.Context, userID uuid.UUID, content string) (uuid.UUID, error)
+	CaptureVoice(ctx context.Context, userID uuid.UUID, fileID string, messageID int) (uuid.UUID, error)
 	OldestInbox(ctx context.Context, userID uuid.UUID) (gtd.Item, error)
 	Item(ctx context.Context, userID, itemID uuid.UUID) (gtd.Item, error)
 	Contexts(ctx context.Context, userID uuid.UUID) ([]gtd.Context, error)
@@ -98,12 +99,13 @@ type Handlers struct {
 	gtd      GTD
 	settings Settings
 	dialogs  Dialogs
+	voice    bool // voice messages are transcribed
 	now      func() time.Time
 }
 
-// NewHandlers returns Handlers using the given services.
-func NewHandlers(id Identity, g GTD, s Settings, d Dialogs) *Handlers {
-	return &Handlers{identity: id, gtd: g, settings: s, dialogs: d, now: time.Now}
+// NewHandlers returns Handlers using the given services; voice tells whether voice messages are transcribed.
+func NewHandlers(id Identity, g GTD, s Settings, d Dialogs, voice bool) *Handlers {
+	return &Handlers{identity: id, gtd: g, settings: s, dialogs: d, voice: voice, now: time.Now}
 }
 
 // user returns the registered user, or ok == false if the Telegram account is not registered.
@@ -222,13 +224,38 @@ func (h *Handlers) Unblocked(ctx context.Context, telegramID int64) error {
 	return h.identity.Unblock(ctx, u.ID)
 }
 
-// Unsupported answers messages the bot cannot handle yet (voice, photos, ...).
+// Unsupported answers messages the bot cannot handle (photos, stickers, ...).
 func (h *Handlers) Unsupported(ctx context.Context, telegramID int64) (Response, error) {
 	u, ok, err := h.user(ctx, telegramID)
 	if err != nil || !ok {
 		return startFirst(err)
 	}
+	if h.voice {
+		return send(Reply{Text: i18n.T(u.Locale, i18n.TextAndVoice)}), nil
+	}
 	return send(Reply{Text: i18n.T(u.Locale, i18n.OnlyText)}), nil
+}
+
+// maxVoiceBytes is the largest file a bot can download from Telegram.
+const maxVoiceBytes = 20_000_000
+
+// Voice captures a voice message to the Inbox; it is transcribed in the background.
+// messageID is the user's message, which the transcript replies to.
+func (h *Handlers) Voice(ctx context.Context, telegramID int64, fileID string, size int64, messageID int) (Response, error) {
+	if !h.voice {
+		return h.Unsupported(ctx, telegramID)
+	}
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return startFirst(err)
+	}
+	if size > maxVoiceBytes {
+		return send(Reply{Text: i18n.T(u.Locale, i18n.VoiceTooLarge)}), nil
+	}
+	if _, err := h.gtd.CaptureVoice(ctx, u.ID, fileID, messageID); err != nil {
+		return Response{}, err
+	}
+	return send(Reply{Text: i18n.T(u.Locale, i18n.VoiceProcessing)}), nil
 }
 
 // Callback handles an inline button press.

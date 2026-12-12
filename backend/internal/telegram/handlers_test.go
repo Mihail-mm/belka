@@ -104,6 +104,12 @@ type fakeItem struct {
 }
 
 // fakeGTD keeps items in memory and records clarify decisions.
+type capturedVoice struct {
+	userID    uuid.UUID
+	fileID    string
+	messageID int
+}
+
 type fakeGTD struct {
 	items     map[uuid.UUID]*fakeItem
 	contexts  []gtd.Context
@@ -117,6 +123,7 @@ type fakeGTD struct {
 	stepIDs      []uuid.UUID
 	reviews      []time.Time
 	reviewIDs    []uuid.UUID
+	voices       []capturedVoice
 }
 
 // put adds an item straight into a list; e carries its list fields.
@@ -345,6 +352,11 @@ func (f *fakeGTD) CaptureText(_ context.Context, _ uuid.UUID, content string) (u
 	return id, nil
 }
 
+func (f *fakeGTD) CaptureVoice(_ context.Context, userID uuid.UUID, fileID string, messageID int) (uuid.UUID, error) {
+	f.voices = append(f.voices, capturedVoice{userID: userID, fileID: fileID, messageID: messageID})
+	return uuid.New(), nil
+}
+
 func (f *fakeGTD) OldestInbox(context.Context, uuid.UUID) (gtd.Item, error) {
 	var oldest *fakeItem
 	for _, it := range f.items {
@@ -426,7 +438,7 @@ func newHarness(t *testing.T) *harness {
 	g := newFakeGTD()
 	d := &fakeDialogs{m: map[uuid.UUID]Dialog{}}
 	st := &fakeSettings{ids: ids, schedule: map[uuid.UUID]rituals.Schedule{}}
-	h := NewHandlers(ids, g, st, d)
+	h := NewHandlers(ids, g, st, d, true)
 	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
 	if err != nil {
 		t.Fatal(err)

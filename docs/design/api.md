@@ -157,7 +157,7 @@ Ritual nudges: at the daily time the bot sends the number of Inbox items with a 
 
 Waiting follow-ups: clarifying an item as someone else's asks whom it waits for (reply), then by when the answer is expected: tomorrow, in 3 days, in a week, no date, or another date (reply, `DD.MM`; a typed time is ignored). At 09:00 of that day in the user's timezone the bot asks whether it has come: "✓ Received" completes the item, "+1 day / +3 days / +1 week" moves the expected day to that many days from today and replaces the pending follow-up.
 
-Any other text or voice message = **capture to Inbox**. This is the default, so capture takes zero extra steps.
+Any other text or voice message = **capture to Inbox**. This is the default, so capture takes zero extra steps. A voice message is transcribed in the background (when an OpenAI key is configured) and the transcript is sent as a reply to it; voice messages over 20 MB (the bot download limit) are refused.
 
 ### `callback_data` format (Telegram limit: 64 bytes)
 

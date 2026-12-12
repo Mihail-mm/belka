@@ -21,6 +21,7 @@ import (
 	"github.com/Mihail-mm/belka/backend/internal/scheduler"
 	"github.com/Mihail-mm/belka/backend/internal/settings"
 	"github.com/Mihail-mm/belka/backend/internal/telegram"
+	"github.com/Mihail-mm/belka/backend/internal/voice"
 )
 
 func main() {
@@ -52,11 +53,17 @@ func run(logger *slog.Logger) error {
 	logger.Info("migrations applied")
 
 	sched := scheduler.New(scheduler.NewPGStore(pool), logger)
+	gtdService := gtd.NewService(pool, sched)
+	voiceEnabled := cfg.OpenAIAPIKey != ""
+	if !voiceEnabled {
+		logger.Warn("voice capture is off: BELKA_OPENAI_API_KEY is not set")
+	}
 	handlers := telegram.NewHandlers(
 		identity.NewService(pool, sched),
-		gtd.NewService(pool, sched),
+		gtdService,
 		settings.NewService(pool, sched),
 		telegram.NewPGDialogs(pool),
+		voiceEnabled,
 	)
 	tgBot, err := telegram.NewBot(ctx, cfg.TelegramToken, handlers, logger)
 	if err != nil {
@@ -83,6 +90,16 @@ func run(logger *slog.Logger) error {
 		defer close(schedDone)
 		sched.Run(ctx, tgBot)
 	}()
+	voiceDone := make(chan struct{})
+	if voiceEnabled {
+		worker := voice.NewWorker(gtdService, tgBot, voice.NewOpenAI(cfg.OpenAIAPIKey), logger)
+		go func() {
+			defer close(voiceDone)
+			worker.Run(ctx)
+		}()
+	} else {
+		close(voiceDone)
+	}
 
 	opsHandler.SetReady()
 	logger.Info("started", "http_addr", cfg.HTTPAddr)
@@ -99,6 +116,7 @@ func run(logger *slog.Logger) error {
 	stop()
 	<-botDone
 	<-schedDone
+	<-voiceDone
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
