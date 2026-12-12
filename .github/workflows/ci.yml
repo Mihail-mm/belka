@@ -68,9 +68,7 @@ jobs:
         with:
           context: backend
           push: ${{ github.ref == 'refs/heads/main' }}
-          tags: |
-            ghcr.io/mihail-mm/belka:${{ github.sha }}
-            ghcr.io/mihail-mm/belka:latest
+          tags: ghcr.io/mihail-mm/belka:${{ github.sha }}
 
   deploy:
     needs: image

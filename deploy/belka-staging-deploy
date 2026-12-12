@@ -15,38 +15,44 @@ fi
 app_dir=/opt/belka-staging
 env_file=/etc/belka/staging.env
 compose_file="$app_dir/compose.yml"
-state_file=/var/lib/belka-staging/current-image
+# The deployed image. Manual compose commands read it too, so they cannot start
+# another image by accident.
+image_env=/var/lib/belka-staging/image.env
 image="ghcr.io/mihail-mm/belka:$sha"
 
 test -r "$env_file"
 test -r "$compose_file"
 install -d -m 0755 "$app_dir" /var/lib/belka-staging
 
+# Callers set BELKA_IMAGE: the new image while deploying, the previous one on rollback.
 compose() {
   docker compose --env-file "$env_file" -f "$compose_file" "$@"
 }
 
-previous_sha=""
-if [[ -r "$state_file" ]]; then
-  read -r previous_sha < "$state_file"
-  [[ "$previous_sha" =~ ^[0-9a-f]{40}$ ]] || previous_sha=""
+previous_image=""
+if [[ -e "$image_env" ]]; then
+  previous_image=$(sed -n 's/^BELKA_IMAGE=//p' "$image_env")
+  if [[ ! "$previous_image" =~ ^ghcr\.io/mihail-mm/belka:[0-9a-f]{40}$ ]]; then
+    echo "$image_env has no valid BELKA_IMAGE; fix it before deploying." >&2
+    exit 1
+  fi
 fi
 
 rollback() {
   local status=$?
   trap - ERR
   echo "Staging deployment failed; restoring the previous staging image." >&2
-  if [[ -n "$previous_sha" ]]; then
-    BELKA_IMAGE="ghcr.io/mihail-mm/belka:$previous_sha" compose pull belka || true
-    BELKA_IMAGE="ghcr.io/mihail-mm/belka:$previous_sha" compose up -d --no-deps belka || true
+  if [[ -n "$previous_image" ]]; then
+    BELKA_IMAGE="$previous_image" compose pull belka || true
+    BELKA_IMAGE="$previous_image" compose up -d --no-deps belka || true
   else
-    compose stop belka || true
+    BELKA_IMAGE="$image" compose stop belka || true
   fi
   exit "$status"
 }
 trap rollback ERR
 
-compose up -d postgres
+BELKA_IMAGE="$image" compose up -d postgres
 BELKA_IMAGE="$image" compose pull belka
 BELKA_IMAGE="$image" compose up -d --no-deps belka
 
@@ -63,8 +69,24 @@ if [[ "$ready" -ne 1 ]]; then
   false
 fi
 
-printf '%s\n' "$sha" > "$state_file.tmp"
-chmod 0644 "$state_file.tmp"
-mv "$state_file.tmp" "$state_file"
+# Ready only means the process started: a crash on the first update or reminder
+# restarts the container, so it must also stay up for a while.
+container=$(BELKA_IMAGE="$image" compose ps -q belka)
+started=$(docker inspect -f '{{.State.StartedAt}}' "$container")
+for _ in $(seq 1 30); do
+  sleep 1
+  if ! curl --fail --silent --show-error --max-time 1 http://127.0.0.1:8081/readyz >/dev/null; then
+    echo "Staging Belka stopped being ready after it started." >&2
+    false
+  fi
+done
+if [[ "$(docker inspect -f '{{.State.StartedAt}}' "$container")" != "$started" ]]; then
+  echo "Staging Belka restarted after it became ready." >&2
+  false
+fi
+
+printf 'BELKA_IMAGE=%s\n' "$image" > "$image_env.tmp"
+chmod 0644 "$image_env.tmp"
+mv "$image_env.tmp" "$image_env"
 trap - ERR
 echo "Belka staging deployed: $sha"

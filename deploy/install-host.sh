@@ -21,6 +21,11 @@ install -m 0755 "$repo_dir/deploy/belka-backup" /usr/local/sbin/belka-backup
 install -m 0644 "$repo_dir/deploy/belka-backup@.service" /etc/systemd/system/belka-backup@.service
 install -m 0644 "$repo_dir/deploy/belka-backup.timer" /etc/systemd/system/belka-backup.timer
 chmod 0600 /etc/belka/runtime.env /etc/belka/backup.env
+# Earlier deploys kept only the SHA in /var/lib/belka/current-image.
+if [[ ! -e /var/lib/belka/image.env && -r /var/lib/belka/current-image ]]; then
+  printf 'BELKA_IMAGE=ghcr.io/mihail-mm/belka:%s\n' "$(cat /var/lib/belka/current-image)" > /var/lib/belka/image.env
+  rm /var/lib/belka/current-image
+fi
 
 if ! id belkadeploy >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash belkadeploy

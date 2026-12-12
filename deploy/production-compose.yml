@@ -22,7 +22,7 @@ services:
         max-file: "3"
 
   belka:
-    image: ${BELKA_IMAGE:-ghcr.io/mihail-mm/belka:latest}
+    image: ${BELKA_IMAGE:?set BELKA_IMAGE, the deployed image is in /var/lib/belka/image.env}
     restart: unless-stopped
     init: true
     stop_grace_period: 30s
