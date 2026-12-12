@@ -49,7 +49,7 @@ flowchart LR
     BOT & NOT --> I18N
     STT --> EXT1[STT API]
     NOT --> EXT2[Telegram Bot API]
-    PG --> DB[(Managed PostgreSQL)]
+    PG --> DB[(PostgreSQL)]
 ```
 
 Ports (Go interfaces owned by the application layer): `Repository` per aggregate, `Transcriber`, `Notifier`, `Clock` (for tests).
@@ -293,18 +293,29 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    subgraph vps[VPS · k3s single node]
-        subgraph ns[namespace belka]
-            POD[Deployment belka<br/>replicas: 1, strategy: Recreate]
-            SS[Sealed Secrets controller]
+    subgraph vps[Webdock VPS · Docker Compose]
+        subgraph prod[project belka]
+            APP[belka<br/>one container]
+            PGC[(postgres<br/>pgvector pg17)]
         end
+        subgraph stg[project belka-staging]
+            SAPP[belka<br/>one container]
+            SPG[(postgres)]
+        end
+        DEPLOY[belka-deploy<br/>root-owned script]
+        BACKUP[belka-backup<br/>systemd timer]
     end
-    POD -- long polling --> TGAPI[Telegram Bot API]
-    POD -- HTTPS --> STTAPI[STT API]
-    POD -- TLS --> NEON[(Managed PostgreSQL<br/>Frankfurt)]
-    GH[GitHub Actions] -- image --> GHCR[GHCR]
-    GHCR --> POD
-    DEV[Laptop: make deploy / Helm] --> ns
+    APP --> PGC
+    SAPP --> SPG
+    APP & SAPP -->|long polling| TGAPI[Telegram Bot API]
+    APP & SAPP -->|HTTPS| STTAPI[OpenAI transcription]
+    BACKUP -- pg_dump --> PGC
+    BACKUP -- restic, encrypted --> R2[(Cloudflare R2)]
+    GH[GitHub Actions] -- image :sha --> GHCR[GHCR]
+    GH -- SSH, on merge to main --> DEPLOY
+    DEPLOY -- predeploy backup --> BACKUP
+    DEPLOY -- pull, start, check /readyz --> APP
+    GHCR --> APP & SAPP
 ```
 
-`replicas: 1` + `Recreate` is a hard constraint: Telegram rejects two concurrent `getUpdates` consumers (`409 Conflict`), and the in-memory scheduler timer must exist exactly once.
+One `belka` container per environment is a hard constraint: Telegram rejects two concurrent `getUpdates` consumers (`409 Conflict`), and the in-memory scheduler timer must exist exactly once. A deploy replaces the container rather than starting a second one; staging uses its own bot token, so it never competes with production.

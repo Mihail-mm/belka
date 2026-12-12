@@ -6,7 +6,7 @@
 
 | Principle | Decision |
 |-----------|----------|
-| Database | PostgreSQL (managed, pgvector available for later RAG) |
+| Database | PostgreSQL 17 in a container on the VPS (pgvector available for later RAG) |
 | Access | `pgx` + `sqlc` (typed queries from SQL) **[RESEARCH]**; migrations with `goose` or `golang-migrate` **[RESEARCH]** |
 | IDs | UUIDv7, generated in Go (time-ordered → good index locality, safe to expose in APIs and `callback_data`) |
 | Time | All instants are `timestamptz` in UTC. Local times (ritual times) are `time` interpreted in `users.timezone` |
