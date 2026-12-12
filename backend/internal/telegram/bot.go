@@ -3,9 +3,12 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -15,16 +18,17 @@ import (
 
 // Bot connects Handlers to the Telegram Bot API via long polling.
 type Bot struct {
-	api       *bot.Bot
-	usernames []string // the bot's own usernames, for matching "/command@<username>"
-	handlers  *Handlers
-	logger    *slog.Logger
+	api        *bot.Bot
+	usernames  []string // the bot's own usernames, for matching "/command@<username>"
+	handlers   *Handlers
+	logger     *slog.Logger
+	fileClient *http.Client // downloads voice messages
 }
 
 // NewBot validates the token with getMe, learns the bot's usernames and prepares the bot.
 // Call Run to start polling.
 func NewBot(ctx context.Context, token string, handlers *Handlers, logger *slog.Logger) (*Bot, error) {
-	b := &Bot{handlers: handlers, logger: logger}
+	b := &Bot{handlers: handlers, logger: logger, fileClient: &http.Client{Timeout: time.Minute}}
 	api, err := bot.New(token,
 		bot.WithSkipGetMe(), // called below, once, to keep the result
 		bot.WithDefaultHandler(b.dispatch),
@@ -120,6 +124,8 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 	cmd := command(msg.Text, b.usernames)
 	v, browse := browseView(cmd)
 	switch {
+	case msg.Voice != nil:
+		resp, err = b.handlers.Voice(ctx, userID, msg.Voice.FileID, msg.Voice.FileSize, msg.ID)
 	case cmd == "/start":
 		resp, err = b.handlers.Start(ctx, userID)
 	case cmd == "/inbox":
@@ -234,6 +240,40 @@ func (b *Bot) edit(ctx context.Context, chatID int64, messageID int, r Reply) {
 	if _, err := b.api.EditMessageText(ctx, params); err != nil {
 		b.logger.Error("edit message", "telegram_user_id", chatID, "err", err)
 	}
+}
+
+// DownloadFile downloads a file sent to the bot, such as a voice message; the caller closes it.
+func (b *Bot) DownloadFile(ctx context.Context, fileID string) (io.ReadCloser, error) {
+	file, err := b.api.GetFile(ctx, &bot.GetFileParams{FileID: fileID})
+	if err != nil {
+		return nil, fmt.Errorf("telegram getFile: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.api.FileDownloadLink(file), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := b.fileClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("download telegram file: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("download telegram file: HTTP %d", resp.StatusCode)
+	}
+	return resp.Body, nil
+}
+
+// Reply sends text as a reply to a message of the chat (still sent if that message is deleted).
+func (b *Bot) Reply(ctx context.Context, chatID int64, messageID int, text string) error {
+	_, err := b.api.SendMessage(ctx, &bot.SendMessageParams{
+		ChatID:          chatID,
+		Text:            text,
+		ReplyParameters: &models.ReplyParameters{MessageID: messageID, AllowSendingWithoutReply: true},
+	})
+	if err != nil {
+		return fmt.Errorf("telegram reply: %w", err)
+	}
+	return nil
 }
 
 func inlineKeyboard(rows [][]Button) *models.InlineKeyboardMarkup {

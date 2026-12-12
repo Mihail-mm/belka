@@ -172,6 +172,22 @@ migrations. Reset it only if its test data is disposable; never point staging at
 the production database. Production and staging use separate Compose projects and
 volumes.
 
+## Voice capture
+
+Voice messages are transcribed with OpenAI when an API key is set; without it the bot
+answers that it understands only text. The audio is not stored by Belka: the worker
+downloads it from Telegram by its `file_id` when it transcribes it and sends it to
+OpenAI. Use a separate key for staging.
+
+1. Add the key to the root-only environment file: `BELKA_OPENAI_API_KEY` in
+   `/etc/belka/runtime.env`, or `STAGING_OPENAI_API_KEY` in `/etc/belka/staging.env`.
+2. The Compose files pass the key since voice capture was added. Deploys do not update
+   the installed Compose file, so install it once from a checkout of that version:
+   `sudo bash deploy/install-host.sh` (production) or
+   `sudo bash deploy/install-staging-host.sh` (staging).
+3. Deploy, then check the log: `voice capture is off: BELKA_OPENAI_API_KEY is not set`
+   means the key did not reach the container.
+
 ## First automated deployment check
 
 Runs created before `DEPLOY_ENABLED=true` may show the `deploy` job as skipped;

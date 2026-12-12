@@ -14,6 +14,8 @@ type Config struct {
 	TelegramToken string
 	// HTTPAddr is the listen address for the ops HTTP server (/healthz, /readyz).
 	HTTPAddr string
+	// OpenAIAPIKey enables voice capture: voice messages are transcribed with OpenAI. Optional.
+	OpenAIAPIKey string
 }
 
 // Load reads the configuration from the environment and fails fast on missing required values.
@@ -22,6 +24,7 @@ func Load() (Config, error) {
 		DatabaseURL:   os.Getenv("BELKA_DATABASE_URL"),
 		TelegramToken: os.Getenv("BELKA_TELEGRAM_TOKEN"),
 		HTTPAddr:      os.Getenv("BELKA_HTTP_ADDR"),
+		OpenAIAPIKey:  os.Getenv("BELKA_OPENAI_API_KEY"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("BELKA_DATABASE_URL is required")

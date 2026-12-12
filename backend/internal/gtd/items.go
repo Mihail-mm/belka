@@ -43,12 +43,13 @@ type Context struct {
 	Name string
 }
 
-// OldestInbox returns the oldest open Inbox item, or ErrInboxEmpty.
+// OldestInbox returns the oldest open Inbox item, or ErrInboxEmpty. A voice message
+// still being transcribed has no content yet, so it is skipped.
 func (s *Service) OldestInbox(ctx context.Context, userID uuid.UUID) (Item, error) {
 	var it Item
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, list, content, completed_at IS NOT NULL FROM items
-		WHERE user_id = $1 AND list = 'inbox' AND completed_at IS NULL
+		WHERE user_id = $1 AND list = 'inbox' AND completed_at IS NULL AND transcription <> 'pending'
 		ORDER BY created_at, id
 		LIMIT 1`, userID,
 	).Scan(&it.ID, &it.List, &it.Content, &it.Done)
