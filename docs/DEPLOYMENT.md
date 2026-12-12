@@ -229,21 +229,31 @@ merge to `main` as the smoke check:
    relying on automated deploys. The daily timer runs at 02:15 UTC with up to a
    15-minute randomized delay; its first run is not required for this smoke check.
 
+## Alerts
+
+The production bot sends alerts to `BELKA_ALERT_CHAT_ID`:
+
+- If any backup run fails (daily, pre-deploy, or prune), systemd starts
+  `belka-alert@<unit>.service`.
+- `belka-healthcheck.timer` probes `/readyz` every two minutes. If the bot has not
+  been ready for a full minute, it alerts once and sends another message when the
+  bot is ready again. `/readyz` only reports that the process has started; it does
+  not check the database or Telegram.
+
+Staging has no alerts. Nothing alerts if the whole VPS is down. Send a test alert
+after installing:
+
+```sh
+sudo systemctl start belka-alert@test.service
+```
+
 ## Backups and restore
 
 The systemd timer runs a custom-format `pg_dump` directly into restic each day at
 02:15 server time. No plaintext dump is written to disk. Daily snapshots are
 encrypted and retained for 14 days. A pre-deploy snapshot is mandatory; a failed
 backup stops deployment. After a successful deploy, old pre-deploy snapshots are
-pruned to the latest 10.
-
-If any backup run fails (daily, pre-deploy, or prune), systemd starts
-`belka-alert@<unit>.service`, and the production bot sends a message to
-`BELKA_ALERT_CHAT_ID`. Send a test alert after installing:
-
-```sh
-sudo systemctl start belka-alert@test.service
-```
+pruned to the latest 10. A failed backup sends an alert (see [Alerts](#alerts)).
 
 Check the timer with the commands below. They run restic in a transient unit without
 `$HOME`, and restic exits with an error when it cannot locate its cache directory,

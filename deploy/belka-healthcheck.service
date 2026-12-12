@@ -1,0 +1,11 @@
+[Unit]
+Description=Belka bot readiness check
+OnFailure=belka-alert@%N.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/belka/runtime.env
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/local/sbin/belka-healthcheck
+User=root
+Group=root

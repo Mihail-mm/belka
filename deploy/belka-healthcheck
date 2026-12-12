@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Present while the admin has been told the bot is down, so the alert is sent once.
+down_marker=/var/lib/belka/bot-down
+
+ready() {
+  curl --fail --silent --max-time 2 --output /dev/null http://127.0.0.1:8080/readyz
+}
+
+# A deploy or an automatic restart leaves the bot unready for a few seconds, so only
+# a full minute without readiness counts as down.
+for _ in $(seq 1 12); do
+  if ready; then
+    if [[ -e "$down_marker" ]]; then
+      belka-alert "the bot is ready again."
+      rm "$down_marker"
+    fi
+    exit 0
+  fi
+  sleep 5
+done
+
+if [[ ! -e "$down_marker" ]]; then
+  belka-alert "the bot has not been ready for a minute. Check: sudo docker ps -a --filter name=belka-belka; sudo docker logs --tail 50 belka-belka-1"
+  touch "$down_marker"
+fi

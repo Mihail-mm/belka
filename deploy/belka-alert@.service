@@ -4,6 +4,6 @@ Description=Belka failure alert for %i
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/belka/runtime.env
-ExecStart=/usr/local/sbin/belka-alert %i
+ExecStart=/usr/local/sbin/belka-alert "%i failed. Check: sudo journalctl -u %i"
 User=root
 Group=root

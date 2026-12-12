@@ -1,0 +1,10 @@
+[Unit]
+Description=Check every two minutes that the Belka bot is ready
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+Unit=belka-healthcheck.service
+
+[Install]
+WantedBy=timers.target

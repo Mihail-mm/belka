@@ -23,6 +23,9 @@ install -m 0755 "$repo_dir/deploy/belka-alert" /usr/local/sbin/belka-alert
 install -m 0644 "$repo_dir/deploy/belka-alert@.service" /etc/systemd/system/belka-alert@.service
 install -m 0644 "$repo_dir/deploy/belka-backup@.service" /etc/systemd/system/belka-backup@.service
 install -m 0644 "$repo_dir/deploy/belka-backup.timer" /etc/systemd/system/belka-backup.timer
+install -m 0755 "$repo_dir/deploy/belka-healthcheck" /usr/local/sbin/belka-healthcheck
+install -m 0644 "$repo_dir/deploy/belka-healthcheck.service" /etc/systemd/system/belka-healthcheck.service
+install -m 0644 "$repo_dir/deploy/belka-healthcheck.timer" /etc/systemd/system/belka-healthcheck.timer
 chmod 0600 /etc/belka/runtime.env /etc/belka/backup.env
 # Earlier deploys kept only the SHA in /var/lib/belka/current-image.
 if [[ ! -e /var/lib/belka/image.env && -r /var/lib/belka/current-image ]]; then
@@ -40,5 +43,5 @@ chmod 0440 /etc/sudoers.d/belkadeploy-belka
 visudo -cf /etc/sudoers.d/belkadeploy-belka
 
 systemctl daemon-reload
-systemctl enable --now belka-backup.timer
+systemctl enable --now belka-backup.timer belka-healthcheck.timer
 echo "Host files installed. Add the GitHub deploy public key to /home/belkadeploy/.ssh/authorized_keys."
