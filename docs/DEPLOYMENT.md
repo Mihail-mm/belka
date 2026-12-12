@@ -55,7 +55,9 @@ sudoedit /etc/belka/backup.env
 Generate the PostgreSQL password from URL-safe characters so it can also appear in
 the database connection URL: `openssl rand -base64 36 | tr '+/' '-_' | tr -d '=\n'`.
 Use a URL-safe value for `RESTIC_PASSWORD` as well, and save it in a password
-manager before placing it on the VPS.
+manager before placing it on the VPS. Set `BELKA_ALERT_CHAT_ID` to your Telegram
+user ID (for example, from @userinfobot); the install script refuses to run without
+it. Send `/start` to the production bot once so it is allowed to message you.
 
 From a checkout of this repository, install the host scripts and systemd timer:
 
@@ -233,7 +235,17 @@ The systemd timer runs a custom-format `pg_dump` directly into restic each day a
 02:15 server time. No plaintext dump is written to disk. Daily snapshots are
 encrypted and retained for 14 days. A pre-deploy snapshot is mandatory; a failed
 backup stops deployment. After a successful deploy, old pre-deploy snapshots are
-pruned to the latest 10. Check the timer with:
+pruned to the latest 10.
+
+If any backup run fails (daily, pre-deploy, or prune), systemd starts
+`belka-alert@<unit>.service`, and the production bot sends a message to
+`BELKA_ALERT_CHAT_ID`. Send a test alert after installing:
+
+```sh
+sudo systemctl start belka-alert@test.service
+```
+
+Check the timer with:
 
 ```sh
 systemctl list-timers belka-backup.timer

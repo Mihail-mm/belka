@@ -13,11 +13,14 @@ done
 docker compose version >/dev/null
 test -f /etc/belka/runtime.env || { echo "Create /etc/belka/runtime.env first; see docs/DEPLOYMENT.md." >&2; exit 1; }
 test -f /etc/belka/backup.env || { echo "Create /etc/belka/backup.env first; see docs/DEPLOYMENT.md." >&2; exit 1; }
+grep -Eq '^BELKA_ALERT_CHAT_ID=-?[0-9]+$' /etc/belka/runtime.env || { echo "Set BELKA_ALERT_CHAT_ID in /etc/belka/runtime.env; see docs/DEPLOYMENT.md." >&2; exit 1; }
 
 install -d -m 0755 /opt/belka /var/lib/belka /etc/belka
 install -m 0644 "$repo_dir/deploy/production-compose.yml" /opt/belka/compose.yml
 install -m 0755 "$repo_dir/deploy/belka-deploy" /usr/local/sbin/belka-deploy
 install -m 0755 "$repo_dir/deploy/belka-backup" /usr/local/sbin/belka-backup
+install -m 0755 "$repo_dir/deploy/belka-alert" /usr/local/sbin/belka-alert
+install -m 0644 "$repo_dir/deploy/belka-alert@.service" /etc/systemd/system/belka-alert@.service
 install -m 0644 "$repo_dir/deploy/belka-backup@.service" /etc/systemd/system/belka-backup@.service
 install -m 0644 "$repo_dir/deploy/belka-backup.timer" /etc/systemd/system/belka-backup.timer
 chmod 0600 /etc/belka/runtime.env /etc/belka/backup.env
