@@ -9,7 +9,9 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 
 	"github.com/google/uuid"
@@ -155,8 +157,19 @@ func (s *Scheduler) sendDue(ctx context.Context, n Notifier) error {
 	}
 }
 
+// notify sends r and turns a panic into an error: the reminder stays due, so a panic
+// would otherwise crash the process again on every restart.
+func notify(ctx context.Context, n Notifier, r Reminder) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panic: %v\n%s", p, debug.Stack())
+		}
+	}()
+	return n.Notify(ctx, r)
+}
+
 func (s *Scheduler) deliver(ctx context.Context, n Notifier, r Reminder) error {
-	err := n.Notify(ctx, r)
+	err := notify(ctx, n, r)
 	switch {
 	case err == nil:
 		return s.store.MarkSent(ctx, r.ID)

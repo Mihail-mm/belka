@@ -221,3 +221,22 @@ func TestRunDeliversOnStartAndAfterWake(t *testing.T) {
 		t.Fatal("Run did not stop after cancel")
 	}
 }
+
+type panickingNotifier struct{}
+
+func (panickingNotifier) Notify(context.Context, Reminder) error { panic("bad reminder") }
+
+// A reminder whose message panics is retried later; it does not crash the scheduler.
+func TestPanicWhileSendingPostponesTheReminder(t *testing.T) {
+	store := &fakeStore{}
+	id := store.add(t0)
+
+	wait := newScheduler(store, t0).tick(t.Context(), panickingNotifier{})
+
+	if r := store.get(id); r.sent || !r.fireAt.Equal(t0.Add(retryDelay)) {
+		t.Fatalf("reminder = %+v, want postponed by %v", r, retryDelay)
+	}
+	if wait != retryDelay {
+		t.Fatalf("wait = %v, want %v", wait, retryDelay)
+	}
+}
