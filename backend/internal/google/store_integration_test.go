@@ -33,10 +33,6 @@ func TestPGStore(t *testing.T) {
 	if err := s.SaveState(ctx, "fresh", u.ID, now.Add(stateTTL)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveState(ctx, "stale", u.ID, now.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-
 	owner, err := s.TakeState(ctx, "fresh", now)
 	if err != nil {
 		t.Fatal(err)
@@ -48,8 +44,29 @@ func TestPGStore(t *testing.T) {
 	if _, err := s.TakeState(ctx, "fresh", now); !errors.Is(err, ErrStateNotFound) {
 		t.Fatalf("second TakeState err = %v, want ErrStateNotFound", err)
 	}
+
+	if err := s.SaveState(ctx, "stale", u.ID, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.TakeState(ctx, "stale", now.Add(time.Hour)); !errors.Is(err, ErrStateNotFound) {
 		t.Fatalf("TakeState of an expired state err = %v, want ErrStateNotFound", err)
+	}
+
+	// A new link replaces the user's earlier one; a cancelled link is gone.
+	if err := s.SaveState(ctx, "older", u.ID, now.Add(stateTTL)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveState(ctx, "newer", u.ID, now.Add(stateTTL)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TakeState(ctx, "older", now); !errors.Is(err, ErrStateNotFound) {
+		t.Fatalf("TakeState of a replaced state err = %v, want ErrStateNotFound", err)
+	}
+	if err := s.DeleteState(ctx, "newer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TakeState(ctx, "newer", now); !errors.Is(err, ErrStateNotFound) {
+		t.Fatalf("TakeState of a deleted state err = %v, want ErrStateNotFound", err)
 	}
 
 	if connected, err := s.Connected(ctx, u.ID); err != nil || connected {

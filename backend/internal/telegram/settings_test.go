@@ -182,8 +182,9 @@ func TestTypeRitualTime(t *testing.T) {
 
 // fakeGoogle connects whoever asks for a link; the test flips connected itself, like the OAuth callback would.
 type fakeGoogle struct {
-	connected    map[uuid.UUID]bool
-	disconnected []uuid.UUID
+	connected      map[uuid.UUID]bool
+	disconnected   []uuid.UUID
+	revokeManually bool
 }
 
 func (f *fakeGoogle) ConnectURL(_ context.Context, userID uuid.UUID) (string, error) {
@@ -194,10 +195,10 @@ func (f *fakeGoogle) Connected(_ context.Context, userID uuid.UUID) (bool, error
 	return f.connected[userID], nil
 }
 
-func (f *fakeGoogle) Disconnect(_ context.Context, userID uuid.UUID) error {
+func (f *fakeGoogle) Disconnect(_ context.Context, userID uuid.UUID) (bool, error) {
 	delete(f.connected, userID)
 	f.disconnected = append(f.disconnected, userID)
-	return nil
+	return f.revokeManually, nil
 }
 
 func TestSettingsWithoutGoogle(t *testing.T) {
@@ -250,4 +251,20 @@ func TestDisconnectGoogle(t *testing.T) {
 	}
 	wantText(t, r, i18n.T(i18n.EN, i18n.GoogleDisconnected))
 	wantText(t, r, "Google Calendar: not connected")
+	if strings.Contains(r.Text, i18n.T(i18n.EN, i18n.GoogleRevokeManually)) {
+		t.Fatal("asks to revoke by hand although Belka revoked the access")
+	}
+}
+
+func TestDisconnectGoogleWithUnreadableToken(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	x.h.google = &fakeGoogle{connected: map[uuid.UUID]bool{u.ID: true}, revokeManually: true}
+
+	screen := *x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.GoogleButton)).Replace
+	r := *x.press(screen, i18n.T(i18n.EN, i18n.GoogleDisconnectButton)).Replace
+
+	wantText(t, r, i18n.T(i18n.EN, i18n.GoogleRevokeManually))
+	wantText(t, r, "Google Calendar: not connected") // and the link to connect again is offered
+	wantText(t, *x.press(r, i18n.T(i18n.EN, i18n.GoogleButton)).Replace, i18n.T(i18n.EN, i18n.GoogleConnectHint))
 }

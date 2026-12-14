@@ -14,10 +14,21 @@ import (
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 )
 
-type connectFunc func(ctx context.Context, state, code string) (Owner, error)
+type fakeConnector struct {
+	owner     Owner
+	err       error
+	connected []string // "state code"
+	cancelled []string
+}
 
-func (f connectFunc) Connect(ctx context.Context, state, code string) (Owner, error) {
-	return f(ctx, state, code)
+func (f *fakeConnector) Connect(_ context.Context, state, code string) (Owner, error) {
+	f.connected = append(f.connected, state+" "+code)
+	return f.owner, f.err
+}
+
+func (f *fakeConnector) Cancel(_ context.Context, state string) error {
+	f.cancelled = append(f.cancelled, state)
+	return nil
 }
 
 type sentText struct {
@@ -50,12 +61,7 @@ func TestCallback(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			connect := connectFunc(func(_ context.Context, state, code string) (Owner, error) {
-				if state != "s" || code != "c" {
-					t.Fatalf("Connect(%q, %q), want (s, c)", state, code)
-				}
-				return owner, tt.connectErr
-			})
+			connect := &fakeConnector{owner: owner, err: tt.connectErr}
 			m := &fakeMessenger{}
 			h := NewCallbackHandler(connect, m, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
@@ -67,6 +73,13 @@ func TestCallback(t *testing.T) {
 			}
 			if rec.Body.String() != tt.wantPage {
 				t.Fatalf("page = %q, want %q", rec.Body.String(), tt.wantPage)
+			}
+			if tt.name == "cancelled" {
+				if len(connect.cancelled) != 1 || connect.cancelled[0] != "s" || len(connect.connected) != 0 {
+					t.Fatalf("cancelled = %v, connected = %v; want only the state cancelled", connect.cancelled, connect.connected)
+				}
+			} else if len(connect.connected) != 1 || connect.connected[0] != "s c" {
+				t.Fatalf("connected = %v, want [s c]", connect.connected)
 			}
 			var want []sentText
 			if tt.wantSent {

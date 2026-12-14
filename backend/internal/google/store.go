@@ -27,8 +27,10 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 // SaveState implements Store. Expired states of all users are removed on the way.
 func (s *PGStore) SaveState(ctx context.Context, state string, userID uuid.UUID, expiresAt time.Time) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM google_oauth_states WHERE expires_at < now()`); err != nil {
-			return fmt.Errorf("delete expired sign-in states: %w", err)
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM google_oauth_states WHERE user_id = $1 OR expires_at < now()`, userID,
+		); err != nil {
+			return fmt.Errorf("delete old sign-in states: %w", err)
 		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO google_oauth_states (state, user_id, expires_at) VALUES ($1, $2, $3)`,
@@ -38,6 +40,14 @@ func (s *PGStore) SaveState(ctx context.Context, state string, userID uuid.UUID,
 		}
 		return nil
 	})
+}
+
+// DeleteState implements Store.
+func (s *PGStore) DeleteState(ctx context.Context, state string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM google_oauth_states WHERE state = $1`, state); err != nil {
+		return fmt.Errorf("delete sign-in state: %w", err)
+	}
+	return nil
 }
 
 // TakeState implements Store.

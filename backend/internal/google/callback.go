@@ -14,9 +14,10 @@ import (
 // CallbackPath is where Google redirects after sign-in; Caddy exposes only /oauth/google/*.
 const CallbackPath = "/oauth/google/callback"
 
-// Connector finishes signing in (Service).
+// Connector finishes or cancels signing in (Service).
 type Connector interface {
 	Connect(ctx context.Context, state, code string) (Owner, error)
+	Cancel(ctx context.Context, state string) error
 }
 
 // Messenger tells the user in Telegram that the calendar is connected.
@@ -43,6 +44,9 @@ func NewCallbackHandler(c Connector, m Messenger, logger *slog.Logger) http.Hand
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if q.Get("error") != "" { // the user pressed Cancel on Google's consent screen
+			if err := c.Cancel(r.Context(), q.Get("state")); err != nil {
+				logger.Error("cancel google sign-in", "err", err)
+			}
 			writePage(w, http.StatusOK, pageCancelled)
 			return
 		}

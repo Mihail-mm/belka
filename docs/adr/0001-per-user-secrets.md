@@ -25,8 +25,10 @@ similar secrets.
 
 - A database dump or backup alone does not reveal tokens; an attacker needs the key
   from the host as well.
-- Losing the key, or changing it, makes the stored tokens unreadable: every user
-  has to connect Google again. There is no key rotation yet; when it is needed, a
-  key ID can be prepended to the sealed value.
+- Losing the key, or changing it, makes the stored tokens unreadable, and Belka can
+  no longer revoke them. Disconnect then only deletes the row and tells the user to
+  remove Belka's access in their Google Account; after that they can connect again.
+  There is no key rotation yet; when it is needed, a key ID can be prepended to the
+  sealed value.
 - Not chosen: `pgcrypto` (the key would travel in SQL and could appear in logs) and
   an external KMS (too heavy for a single VPS).

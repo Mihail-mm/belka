@@ -185,6 +185,7 @@ const (
 	GoogleDisconnectButton Key = "google_disconnect_button"
 	GoogleConnected        Key = "google_connected"
 	GoogleDisconnected     Key = "google_disconnected"
+	GoogleRevokeManually   Key = "google_revoke_manually"
 
 	// Command menu; list commands use the Dest* names.
 	CmdInbox  Key = "cmd_inbox"
@@ -346,6 +347,7 @@ var catalog = map[Locale]map[Key]string{
 		GoogleDisconnectButton: "Отключить",
 		GoogleConnected:        "✓ Google Calendar подключён: в нём появился календарь «Belka».",
 		GoogleDisconnected:     "✓ Google Calendar отключён. Календарь «Belka» остался в Google — удалите его там, если он не нужен.",
+		GoogleRevokeManually:   "⚠ Отозвать доступ Belka автоматически не получилось: сохранённый ключ доступа больше не читается. Удалите Belka вручную на https://myaccount.google.com/connections — после этого можно подключиться заново.",
 
 		AskTime:             "Напишите время в формате ЧЧ:ММ, например 21:30.",
 		BadTime:             "Не понял время. Напишите в формате ЧЧ:ММ, например 21:30.",
@@ -515,6 +517,7 @@ var catalog = map[Locale]map[Key]string{
 		GoogleDisconnectButton: "Disconnect",
 		GoogleConnected:        "✓ Google Calendar connected: it now has a «Belka» calendar.",
 		GoogleDisconnected:     "✓ Google Calendar disconnected. The «Belka» calendar stays in Google — delete it there if you don't need it.",
+		GoogleRevokeManually:   "⚠ I couldn't revoke Belka's access automatically: the stored access key can no longer be read. Remove Belka at https://myaccount.google.com/connections — then you can connect again.",
 
 		AskTime:             "Type the time as HH:MM, for example 21:30.",
 		BadTime:             "I didn't get the time. Type it as HH:MM, for example 21:30.",

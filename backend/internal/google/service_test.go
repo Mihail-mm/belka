@@ -64,7 +64,17 @@ func newFakeStore(owners ...Owner) *fakeStore {
 }
 
 func (s *fakeStore) SaveState(_ context.Context, state string, userID uuid.UUID, expiresAt time.Time) error {
+	for old, owner := range s.states {
+		if owner == userID {
+			delete(s.states, old)
+		}
+	}
 	s.states[state], s.expiry[state] = userID, expiresAt
+	return nil
+}
+
+func (s *fakeStore) DeleteState(_ context.Context, state string) error {
+	delete(s.states, state)
 	return nil
 }
 
@@ -221,8 +231,8 @@ func TestDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.Disconnect(ctx, owner.UserID); err != nil {
-		t.Fatal(err)
+	if manually, err := s.Disconnect(ctx, owner.UserID); err != nil || manually {
+		t.Fatalf("Disconnect = %v, %v; want revoked by Belka", manually, err)
 	}
 	if len(api.revoked) != 1 || api.revoked[0] != "refresh-code" {
 		t.Fatalf("revoked = %v, want the refresh token", api.revoked)
@@ -231,10 +241,78 @@ func TestDisconnect(t *testing.T) {
 		t.Fatal("still connected after Disconnect")
 	}
 
-	if err := s.Disconnect(ctx, owner.UserID); err != nil {
+	if _, err := s.Disconnect(ctx, owner.UserID); err != nil {
 		t.Fatalf("second Disconnect: %v", err)
 	}
 	if len(api.revoked) != 1 {
 		t.Fatal("second Disconnect revoked again")
+	}
+}
+
+func TestOnlyLatestLinkWorks(t *testing.T) {
+	owner := Owner{UserID: uuid.New(), TelegramID: 42, Locale: i18n.EN, Timezone: "UTC"}
+	s, _, _ := newTestService(t, owner)
+	ctx := t.Context()
+
+	first, err := s.ConnectURL(ctx, owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.ConnectURL(ctx, owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Connect(ctx, stateOf(t, first), "code"); !errors.Is(err, ErrStateNotFound) {
+		t.Fatalf("Connect with the older link err = %v, want ErrStateNotFound", err)
+	}
+	if _, err := s.Connect(ctx, stateOf(t, second), "code"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCancelUsesUpTheLink(t *testing.T) {
+	owner := Owner{UserID: uuid.New(), TelegramID: 42, Locale: i18n.EN, Timezone: "UTC"}
+	s, _, _ := newTestService(t, owner)
+	ctx := t.Context()
+
+	url, err := s.ConnectURL(ctx, owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Cancel(ctx, stateOf(t, url)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Connect(ctx, stateOf(t, url), "code"); !errors.Is(err, ErrStateNotFound) {
+		t.Fatalf("Connect after Cancel err = %v, want ErrStateNotFound", err)
+	}
+}
+
+func TestDisconnectWithUnreadableToken(t *testing.T) {
+	owner := Owner{UserID: uuid.New(), TelegramID: 42, Locale: i18n.EN, Timezone: "UTC"}
+	s, api, store := newTestService(t, owner)
+	ctx := t.Context()
+	// Sealed with another key, as after BELKA_TOKEN_KEY was changed.
+	other, err := NewCipher(base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := other.Seal("refresh-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.accounts[owner.UserID] = account{sealed: sealed, calendarID: "belka-calendar"}
+
+	manually, err := s.Disconnect(ctx, owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !manually {
+		t.Fatal("Disconnect did not ask to revoke the access by hand")
+	}
+	if len(api.revoked) != 0 {
+		t.Fatalf("revoked = %v, want nothing: the token cannot be read", api.revoked)
+	}
+	if connected, _ := store.Connected(ctx, owner.UserID); connected {
+		t.Fatal("still connected: the user could not connect again")
 	}
 }

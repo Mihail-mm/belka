@@ -218,6 +218,11 @@ calendar there and reads the primary calendar without changing it. It is off unt
 and `BELKA_TOKEN_KEY` are required and the bot refuses to start without them. Public
 HTTPS must work first.
 
+Production and staging need **separate Google Cloud projects**, not just separate
+clients: Google revokes a user's access for all clients of a project at once, so
+disconnecting on staging would silently cut production off for the same Google
+account. Repeat steps 1–3 for each environment.
+
 1. In [Google Cloud Console](https://console.cloud.google.com/) create a project and
    enable the **Google Calendar API** (APIs & Services → Library).
 2. Configure the OAuth consent screen (Google Auth Platform):
@@ -229,12 +234,14 @@ HTTPS must work first.
    - Until Google verifies the app, users see an "unverified app" warning
      (Advanced → Go to Belka) and at most 100 users can connect.
 3. Create an OAuth client (Clients → Create client → **Web application**) with the
-   authorized redirect URIs `https://BELKA_DOMAIN/oauth/google/callback` and
-   `https://BELKA_STAGING_DOMAIN/oauth/google/callback`. One client can serve both;
+   authorized redirect URI `https://BELKA_DOMAIN/oauth/google/callback`
+   (`https://BELKA_STAGING_DOMAIN/oauth/google/callback` in the staging project);
    copy its ID and secret.
 4. Generate a token key per environment: `openssl rand -base64 32`. It encrypts the
-   users' refresh tokens in the database. Losing or changing it disconnects every
-   user: they have to connect again.
+   users' refresh tokens in the database. Do not lose or change it: Belka can no
+   longer use or revoke the stored tokens. Each user then has to press Disconnect in
+   `/settings`, remove Belka's access in their Google Account
+   (<https://myaccount.google.com/connections>; the bot says so) and connect again.
 5. Set in `/etc/belka/runtime.env` (`STAGING_*` names in `/etc/belka/staging.env`):
 
    ```sh

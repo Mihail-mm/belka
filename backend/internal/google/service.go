@@ -42,7 +42,10 @@ type API interface {
 
 // Store keeps sign-in states and connected accounts (PGStore).
 type Store interface {
+	// SaveState saves the user's sign-in state, replacing the user's earlier ones:
+	// only the latest link works, so two links cannot create two calendars.
 	SaveState(ctx context.Context, state string, userID uuid.UUID, expiresAt time.Time) error
+	DeleteState(ctx context.Context, state string) error
 	// TakeState deletes the state and returns its owner; ErrStateNotFound if it is unknown or expired.
 	TakeState(ctx context.Context, state string, now time.Time) (Owner, error)
 	// SaveAccount connects the account, replacing an earlier connection of the user.
@@ -105,6 +108,11 @@ func (s *Service) Connect(ctx context.Context, state, code string) (Owner, error
 	return owner, nil
 }
 
+// Cancel forgets the state of a sign-in the user cancelled on Google's consent screen.
+func (s *Service) Cancel(ctx context.Context, state string) error {
+	return s.store.DeleteState(ctx, state)
+}
+
 // Connected reports whether the user has a connected Google account.
 func (s *Service) Connected(ctx context.Context, userID uuid.UUID) (bool, error) {
 	return s.store.Connected(ctx, userID)
@@ -113,20 +121,24 @@ func (s *Service) Connected(ctx context.Context, userID uuid.UUID) (bool, error)
 // Disconnect revokes Belka's access to the user's Google account and forgets it.
 // The "Belka" calendar stays in the user's Google account. Disconnecting twice
 // (an old settings screen pressed again) is not an error.
-func (s *Service) Disconnect(ctx context.Context, userID uuid.UUID) error {
+//
+// If the stored token cannot be decrypted (BELKA_TOKEN_KEY was lost or changed),
+// Belka cannot revoke it: the account is forgotten anyway so the user can connect
+// again, and revokeManually tells them to remove the access in their Google Account.
+func (s *Service) Disconnect(ctx context.Context, userID uuid.UUID) (revokeManually bool, err error) {
 	sealed, err := s.store.SealedToken(ctx, userID)
 	if errors.Is(err, ErrNotConnected) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	refreshToken, err := s.cipher.Open(sealed)
 	if err != nil {
-		return err
+		return true, s.store.DeleteAccount(ctx, userID)
 	}
 	if err := s.api.Revoke(ctx, refreshToken); err != nil {
-		return fmt.Errorf("disconnect google: %w", err)
+		return false, fmt.Errorf("disconnect google: %w", err)
 	}
-	return s.store.DeleteAccount(ctx, userID)
+	return false, s.store.DeleteAccount(ctx, userID)
 }

@@ -70,7 +70,8 @@ type Dialogs interface {
 type Google interface {
 	ConnectURL(ctx context.Context, userID uuid.UUID) (string, error)
 	Connected(ctx context.Context, userID uuid.UUID) (bool, error)
-	Disconnect(ctx context.Context, userID uuid.UUID) error
+	// Disconnect forgets the account; revokeManually: Belka could not revoke its access at Google.
+	Disconnect(ctx context.Context, userID uuid.UUID) (revokeManually bool, err error)
 }
 
 // Button is an inline keyboard button: it sends Data back to the bot, or opens URL if set.

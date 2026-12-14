@@ -214,10 +214,15 @@ func (h *Handlers) changeSettings(ctx context.Context, u identity.User, data str
 func (h *Handlers) changeGoogle(ctx context.Context, u identity.User, arg string, back []Button) (Response, error) {
 	switch arg {
 	case "off":
-		if err := h.google.Disconnect(ctx, u.ID); err != nil {
+		revokeManually, err := h.google.Disconnect(ctx, u.ID)
+		if err != nil {
 			return Response{}, err
 		}
-		return h.replaceSettingsView(ctx, u, i18n.T(u.Locale, i18n.GoogleDisconnected))
+		notice := i18n.T(u.Locale, i18n.GoogleDisconnected)
+		if revokeManually {
+			notice += "\n\n" + i18n.T(u.Locale, i18n.GoogleRevokeManually)
+		}
+		return h.replaceSettingsView(ctx, u, notice)
 	case "":
 	default:
 		return Response{}, fmt.Errorf("unknown google settings arg %q", arg)
