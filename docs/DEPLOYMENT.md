@@ -206,9 +206,51 @@ every other path, including `/readyz`, answers `404`.
    curl -sS -o /dev/null -w '%{http_code}\n' https://BELKA_DOMAIN/readyz
    ```
 
-   The first prints the bot's `404 page not found` (Caddy reached the bot; the
-   OAuth routes come later), the second prints Caddy's `404` with an empty body.
+   The first prints the bot's `404 page not found` (Caddy reached the bot), the
+   second prints Caddy's `404` with an empty body.
    Repeat with `BELKA_STAGING_DOMAIN`. Caddy logs: `sudo docker logs belka-edge-caddy-1`.
+
+## Google Calendar
+
+Users connect their Google Calendar in `/settings`: Belka creates a separate «Belka»
+calendar there and reads the primary calendar without changing it. It is off until
+`BELKA_GOOGLE_CLIENT_ID` is set; then `BELKA_PUBLIC_URL`, `BELKA_GOOGLE_CLIENT_SECRET`
+and `BELKA_TOKEN_KEY` are required and the bot refuses to start without them. Public
+HTTPS must work first.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/) create a project and
+   enable the **Google Calendar API** (APIs & Services → Library).
+2. Configure the OAuth consent screen (Google Auth Platform):
+   - Audience: **External**, then **Publish app** so the status is **In production**.
+     In "Testing" Google expires refresh tokens after 7 days.
+   - Data access: add the scopes
+     `https://www.googleapis.com/auth/calendar.app.created` and
+     `https://www.googleapis.com/auth/calendar.events.readonly`.
+   - Until Google verifies the app, users see an "unverified app" warning
+     (Advanced → Go to Belka) and at most 100 users can connect.
+3. Create an OAuth client (Clients → Create client → **Web application**) with the
+   authorized redirect URIs `https://BELKA_DOMAIN/oauth/google/callback` and
+   `https://BELKA_STAGING_DOMAIN/oauth/google/callback`. One client can serve both;
+   copy its ID and secret.
+4. Generate a token key per environment: `openssl rand -base64 32`. It encrypts the
+   users' refresh tokens in the database. Losing or changing it disconnects every
+   user: they have to connect again.
+5. Set in `/etc/belka/runtime.env` (`STAGING_*` names in `/etc/belka/staging.env`):
+
+   ```sh
+   BELKA_PUBLIC_URL=https://BELKA_DOMAIN
+   BELKA_GOOGLE_CLIENT_ID=...
+   BELKA_GOOGLE_CLIENT_SECRET=...
+   BELKA_TOKEN_KEY=...
+   ```
+
+6. Install the Compose files of this version once (`sudo bash deploy/install-host.sh`
+   or `sudo bash deploy/install-staging-host.sh`) and deploy. The log line
+   `Google Calendar is off: BELKA_GOOGLE_CLIENT_ID is not set` means the variables
+   did not reach the container.
+7. In the bot: `/settings` → «📅 Google Calendar» → Connect. After signing in, the
+   page says the calendar is connected, the bot confirms in the chat, and a «Belka»
+   calendar appears in Google Calendar.
 
 ## Voice capture
 

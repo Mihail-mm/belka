@@ -1,4 +1,4 @@
-// Package ops serves the operational HTTP endpoints used by Kubernetes probes.
+// Package ops serves the HTTP endpoints: health probes and, through Handle, the Google OAuth callback.
 package ops
 
 import (
@@ -22,6 +22,9 @@ func NewHandler() *Handler {
 	h.mux.HandleFunc("GET /readyz", h.readyz)
 	return h
 }
+
+// Handle serves another endpoint, such as the Google OAuth callback.
+func (h *Handler) Handle(pattern string, handler http.Handler) { h.mux.Handle(pattern, handler) }
 
 // SetReady marks the process as ready to serve.
 func (h *Handler) SetReady() { h.ready.Store(true) }

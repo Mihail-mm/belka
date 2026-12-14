@@ -1,0 +1,20 @@
+-- +goose Up
+-- A sign-in link in progress: the state Google sends back to the callback, single use.
+CREATE TABLE google_oauth_states (
+    state      text PRIMARY KEY,
+    user_id    uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL
+);
+
+-- A connected Google account. The refresh token is sealed with AES-GCM (BELKA_TOKEN_KEY),
+-- so a database dump alone does not give access to the user's calendar.
+CREATE TABLE google_accounts (
+    user_id       uuid PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    refresh_token bytea NOT NULL,
+    calendar_id   text NOT NULL CHECK (length(calendar_id) > 0),
+    connected_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- +goose Down
+DROP TABLE google_accounts;
+DROP TABLE google_oauth_states;

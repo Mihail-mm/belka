@@ -174,6 +174,18 @@ const (
 	TrashButton        Key = "trash_button"
 	KeepButton         Key = "keep_button"
 
+	// Google Calendar in /settings.
+	SettingsGoogle         Key = "settings_google"
+	GoogleOn               Key = "google_on"
+	GoogleOff              Key = "google_off"
+	GoogleButton           Key = "google_button"
+	GoogleConnectHint      Key = "google_connect_hint"
+	GoogleConnectedHint    Key = "google_connected_hint"
+	GoogleConnectButton    Key = "google_connect_button"
+	GoogleDisconnectButton Key = "google_disconnect_button"
+	GoogleConnected        Key = "google_connected"
+	GoogleDisconnected     Key = "google_disconnected"
+
 	// Command menu; list commands use the Dest* names.
 	CmdInbox  Key = "cmd_inbox"
 	CmdCancel Key = "cmd_cancel"
@@ -323,6 +335,18 @@ var catalog = map[Locale]map[Key]string{
 		OtherTimeButton:     "Другое время…",
 		TurnOffButton:       "🔕 Выключить",
 		TurnOnButton:        "🔔 Включить",
+
+		SettingsGoogle:         "Google Calendar: %s",
+		GoogleOn:               "подключён",
+		GoogleOff:              "не подключён",
+		GoogleButton:           "📅 Google Calendar",
+		GoogleConnectHint:      "Подключите Google Calendar: записи «Календаря» появятся в отдельном календаре «Belka», а события вашего основного календаря я буду показывать и напоминать о них, не меняя их. Ссылка действует 10 минут.",
+		GoogleConnectedHint:    "Google Calendar подключён. Записи «Календаря» попадают в календарь «Belka» в Google.",
+		GoogleConnectButton:    "🔗 Подключить",
+		GoogleDisconnectButton: "Отключить",
+		GoogleConnected:        "✓ Google Calendar подключён: в нём появился календарь «Belka».",
+		GoogleDisconnected:     "✓ Google Calendar отключён. Календарь «Belka» остался в Google — удалите его там, если он не нужен.",
+
 		AskTime:             "Напишите время в формате ЧЧ:ММ, например 21:30.",
 		BadTime:             "Не понял время. Напишите в формате ЧЧ:ММ, например 21:30.",
 		DailyNudge:          "🧹 Пора разобрать входящие. Во входящих: %d.",
@@ -480,6 +504,18 @@ var catalog = map[Locale]map[Key]string{
 		OtherTimeButton:     "Other time…",
 		TurnOffButton:       "🔕 Turn off",
 		TurnOnButton:        "🔔 Turn on",
+
+		SettingsGoogle:         "Google Calendar: %s",
+		GoogleOn:               "connected",
+		GoogleOff:              "not connected",
+		GoogleButton:           "📅 Google Calendar",
+		GoogleConnectHint:      "Connect Google Calendar: your Calendar items will appear in a separate «Belka» calendar, and I'll show the events of your main calendar and remind you about them without changing them. The link is valid for 10 minutes.",
+		GoogleConnectedHint:    "Google Calendar is connected. Your Calendar items go to the «Belka» calendar in Google.",
+		GoogleConnectButton:    "🔗 Connect",
+		GoogleDisconnectButton: "Disconnect",
+		GoogleConnected:        "✓ Google Calendar connected: it now has a «Belka» calendar.",
+		GoogleDisconnected:     "✓ Google Calendar disconnected. The «Belka» calendar stays in Google — delete it there if you don't need it.",
+
 		AskTime:             "Type the time as HH:MM, for example 21:30.",
 		BadTime:             "I didn't get the time. Type it as HH:MM, for example 21:30.",
 		DailyNudge:          "🧹 Time to process your inbox. Items in it: %d.",

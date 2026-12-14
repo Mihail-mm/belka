@@ -299,12 +299,20 @@ func (b *Bot) Reply(ctx context.Context, chatID int64, messageID int, text strin
 	return nil
 }
 
+// SendText sends a plain message to the user's chat (for a private chat, the chat ID is the user ID).
+func (b *Bot) SendText(ctx context.Context, telegramID int64, text string) error {
+	if _, err := b.api.SendMessage(ctx, &bot.SendMessageParams{ChatID: telegramID, Text: text}); err != nil {
+		return fmt.Errorf("telegram send: %w", err)
+	}
+	return nil
+}
+
 func inlineKeyboard(rows [][]Button) *models.InlineKeyboardMarkup {
 	kb := make([][]models.InlineKeyboardButton, 0, len(rows))
 	for _, row := range rows {
 		r := make([]models.InlineKeyboardButton, 0, len(row))
 		for _, btn := range row {
-			r = append(r, models.InlineKeyboardButton{Text: btn.Text, CallbackData: btn.Data})
+			r = append(r, models.InlineKeyboardButton{Text: btn.Text, CallbackData: btn.Data, URL: btn.URL})
 		}
 		kb = append(kb, r)
 	}

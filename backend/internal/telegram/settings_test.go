@@ -1,7 +1,9 @@
 package telegram
 
 import (
+	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,4 +178,76 @@ func TestTypeRitualTime(t *testing.T) {
 			t.Fatalf("%s: dialog was not cleared", c.button)
 		}
 	}
+}
+
+// fakeGoogle connects whoever asks for a link; the test flips connected itself, like the OAuth callback would.
+type fakeGoogle struct {
+	connected    map[uuid.UUID]bool
+	disconnected []uuid.UUID
+}
+
+func (f *fakeGoogle) ConnectURL(_ context.Context, userID uuid.UUID) (string, error) {
+	return "https://example.com/connect?user=" + userID.String(), nil
+}
+
+func (f *fakeGoogle) Connected(_ context.Context, userID uuid.UUID) (bool, error) {
+	return f.connected[userID], nil
+}
+
+func (f *fakeGoogle) Disconnect(_ context.Context, userID uuid.UUID) error {
+	delete(f.connected, userID)
+	f.disconnected = append(f.disconnected, userID)
+	return nil
+}
+
+func TestSettingsWithoutGoogle(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	r := last(x.settingsCmd())
+	if strings.Contains(r.Text, "Google") {
+		t.Fatalf("Google Calendar is off, but the settings mention it: %q", r.Text)
+	}
+	for _, row := range r.Keyboard {
+		for _, b := range row {
+			if b.Text == i18n.T(i18n.EN, i18n.GoogleButton) {
+				t.Fatal("Google Calendar is off, but the settings offer it")
+			}
+		}
+	}
+}
+
+func TestConnectGoogle(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	g := &fakeGoogle{connected: map[uuid.UUID]bool{}}
+	x.h.google = g
+
+	settings := last(x.settingsCmd())
+	wantText(t, settings, "Google Calendar: not connected")
+	screen := *x.press(settings, i18n.T(i18n.EN, i18n.GoogleButton)).Replace
+	wantText(t, screen, i18n.T(i18n.EN, i18n.GoogleConnectHint))
+	link := screen.Keyboard[0][0]
+	if link.Text != i18n.T(i18n.EN, i18n.GoogleConnectButton) || link.URL != "https://example.com/connect?user="+u.ID.String() || link.Data != "" {
+		t.Fatalf("connect button = %+v, want a link button", link)
+	}
+
+	g.connected[u.ID] = true
+	wantText(t, last(x.settingsCmd()), "Google Calendar: connected")
+}
+
+func TestDisconnectGoogle(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	g := &fakeGoogle{connected: map[uuid.UUID]bool{u.ID: true}}
+	x.h.google = g
+
+	screen := *x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.GoogleButton)).Replace
+	wantText(t, screen, i18n.T(i18n.EN, i18n.GoogleConnectedHint))
+	r := *x.press(screen, i18n.T(i18n.EN, i18n.GoogleDisconnectButton)).Replace
+
+	if len(g.disconnected) != 1 || g.disconnected[0] != u.ID {
+		t.Fatalf("disconnected = %v, want [%s]", g.disconnected, u.ID)
+	}
+	wantText(t, r, i18n.T(i18n.EN, i18n.GoogleDisconnected))
+	wantText(t, r, "Google Calendar: not connected")
 }

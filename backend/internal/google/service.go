@@ -1,0 +1,132 @@
+package google
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Mihail-mm/belka/backend/internal/i18n"
+)
+
+// Errors returned by Service.
+var (
+	// ErrStateNotFound: the sign-in link is unknown, already used or expired.
+	ErrStateNotFound = errors.New("sign-in state not found")
+	// ErrNotConnected: the user has no connected Google account.
+	ErrNotConnected = errors.New("google account not connected")
+)
+
+// stateTTL is how long a sign-in link from /settings stays valid.
+const stateTTL = 10 * time.Minute
+
+// Owner is the user a sign-in link was made for.
+type Owner struct {
+	UserID     uuid.UUID
+	TelegramID int64
+	Locale     i18n.Locale
+	Timezone   string
+}
+
+// API is Google's OAuth and Calendar API (Client).
+type API interface {
+	AuthURL(state string) string
+	Exchange(ctx context.Context, code string) (refreshToken string, err error)
+	CreateCalendar(ctx context.Context, refreshToken, timezone string) (calendarID string, err error)
+	Revoke(ctx context.Context, refreshToken string) error
+}
+
+// Store keeps sign-in states and connected accounts (PGStore).
+type Store interface {
+	SaveState(ctx context.Context, state string, userID uuid.UUID, expiresAt time.Time) error
+	// TakeState deletes the state and returns its owner; ErrStateNotFound if it is unknown or expired.
+	TakeState(ctx context.Context, state string, now time.Time) (Owner, error)
+	// SaveAccount connects the account, replacing an earlier connection of the user.
+	SaveAccount(ctx context.Context, userID uuid.UUID, sealedToken []byte, calendarID string) error
+	// SealedToken returns the user's sealed refresh token, or ErrNotConnected.
+	SealedToken(ctx context.Context, userID uuid.UUID) ([]byte, error)
+	Connected(ctx context.Context, userID uuid.UUID) (bool, error)
+	DeleteAccount(ctx context.Context, userID uuid.UUID) error
+}
+
+// Service connects and disconnects users' Google accounts.
+type Service struct {
+	api    API
+	store  Store
+	cipher *Cipher
+	now    func() time.Time
+}
+
+// NewService returns a Service.
+func NewService(api API, store Store, cipher *Cipher) *Service {
+	return &Service{api: api, store: store, cipher: cipher, now: time.Now}
+}
+
+// ConnectURL returns a single-use Google sign-in link for the user.
+func (s *Service) ConnectURL(ctx context.Context, userID uuid.UUID) (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	state := base64.RawURLEncoding.EncodeToString(raw)
+	if err := s.store.SaveState(ctx, state, userID, s.now().Add(stateTTL)); err != nil {
+		return "", err
+	}
+	return s.api.AuthURL(state), nil
+}
+
+// Connect finishes signing in: it takes the state, gets a refresh token for code,
+// creates the user's "Belka" calendar and stores the account. It returns the user
+// to tell about it.
+func (s *Service) Connect(ctx context.Context, state, code string) (Owner, error) {
+	owner, err := s.store.TakeState(ctx, state, s.now())
+	if err != nil {
+		return Owner{}, err
+	}
+	refreshToken, err := s.api.Exchange(ctx, code)
+	if err != nil {
+		return Owner{}, err
+	}
+	calendarID, err := s.api.CreateCalendar(ctx, refreshToken, owner.Timezone)
+	if err != nil {
+		return Owner{}, err
+	}
+	sealed, err := s.cipher.Seal(refreshToken)
+	if err != nil {
+		return Owner{}, err
+	}
+	if err := s.store.SaveAccount(ctx, owner.UserID, sealed, calendarID); err != nil {
+		return Owner{}, err
+	}
+	return owner, nil
+}
+
+// Connected reports whether the user has a connected Google account.
+func (s *Service) Connected(ctx context.Context, userID uuid.UUID) (bool, error) {
+	return s.store.Connected(ctx, userID)
+}
+
+// Disconnect revokes Belka's access to the user's Google account and forgets it.
+// The "Belka" calendar stays in the user's Google account. Disconnecting twice
+// (an old settings screen pressed again) is not an error.
+func (s *Service) Disconnect(ctx context.Context, userID uuid.UUID) error {
+	sealed, err := s.store.SealedToken(ctx, userID)
+	if errors.Is(err, ErrNotConnected) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	refreshToken, err := s.cipher.Open(sealed)
+	if err != nil {
+		return err
+	}
+	if err := s.api.Revoke(ctx, refreshToken); err != nil {
+		return fmt.Errorf("disconnect google: %w", err)
+	}
+	return s.store.DeleteAccount(ctx, userID)
+}

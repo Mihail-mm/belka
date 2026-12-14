@@ -66,10 +66,18 @@ type Dialogs interface {
 	Clear(ctx context.Context, userID uuid.UUID) error
 }
 
-// Button is an inline keyboard button.
+// Google connects and disconnects the user's Google Calendar.
+type Google interface {
+	ConnectURL(ctx context.Context, userID uuid.UUID) (string, error)
+	Connected(ctx context.Context, userID uuid.UUID) (bool, error)
+	Disconnect(ctx context.Context, userID uuid.UUID) error
+}
+
+// Button is an inline keyboard button: it sends Data back to the bot, or opens URL if set.
 type Button struct {
 	Text string
 	Data string
+	URL  string
 }
 
 // Reply is one bot message.
@@ -99,13 +107,15 @@ type Handlers struct {
 	gtd      GTD
 	settings Settings
 	dialogs  Dialogs
-	voice    bool // voice messages are transcribed
+	voice    bool   // voice messages are transcribed
+	google   Google // nil: Google Calendar is off
 	now      func() time.Time
 }
 
-// NewHandlers returns Handlers using the given services; voice tells whether voice messages are transcribed.
-func NewHandlers(id Identity, g GTD, s Settings, d Dialogs, voice bool) *Handlers {
-	return &Handlers{identity: id, gtd: g, settings: s, dialogs: d, voice: voice, now: time.Now}
+// NewHandlers returns Handlers using the given services; voice tells whether voice messages
+// are transcribed, and a nil google turns Google Calendar off.
+func NewHandlers(id Identity, g GTD, s Settings, d Dialogs, voice bool, google Google) *Handlers {
+	return &Handlers{identity: id, gtd: g, settings: s, dialogs: d, voice: voice, google: google, now: time.Now}
 }
 
 // user returns the registered user, or ok == false if the Telegram account is not registered.
