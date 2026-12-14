@@ -27,13 +27,12 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 // SaveState implements Store. Expired states of all users are removed on the way.
 func (s *PGStore) SaveState(ctx context.Context, state string, userID uuid.UUID, expiresAt time.Time) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx,
-			`DELETE FROM google_oauth_states WHERE user_id = $1 OR expires_at < now()`, userID,
-		); err != nil {
-			return fmt.Errorf("delete old sign-in states: %w", err)
+		if _, err := tx.Exec(ctx, `DELETE FROM google_oauth_states WHERE expires_at < now()`); err != nil {
+			return fmt.Errorf("delete expired sign-in states: %w", err)
 		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO google_oauth_states (state, user_id, expires_at) VALUES ($1, $2, $3)`,
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO google_oauth_states (state, user_id, expires_at) VALUES ($1, $2, $3)
+			ON CONFLICT (user_id) DO UPDATE SET state = excluded.state, expires_at = excluded.expires_at`,
 			state, userID, expiresAt,
 		); err != nil {
 			return fmt.Errorf("save sign-in state: %w", err)
@@ -82,16 +81,15 @@ func (s *PGStore) TakeState(ctx context.Context, state string, now time.Time) (O
 }
 
 // SaveAccount implements Store.
-func (s *PGStore) SaveAccount(ctx context.Context, userID uuid.UUID, sealedToken []byte, calendarID string) error {
-	_, err := s.pool.Exec(ctx, `
+func (s *PGStore) SaveAccount(ctx context.Context, userID uuid.UUID, sealedToken []byte, calendarID string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO google_accounts (user_id, refresh_token, calendar_id) VALUES ($1, $2, $3)
-		ON CONFLICT (user_id) DO UPDATE
-		SET refresh_token = excluded.refresh_token, calendar_id = excluded.calendar_id, connected_at = now()`,
+		ON CONFLICT (user_id) DO NOTHING`,
 		userID, sealedToken, calendarID)
 	if err != nil {
-		return fmt.Errorf("save google account: %w", err)
+		return false, fmt.Errorf("save google account: %w", err)
 	}
-	return nil
+	return tag.RowsAffected() == 1, nil
 }
 
 // SealedToken implements Store.

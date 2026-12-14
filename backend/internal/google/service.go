@@ -37,6 +37,7 @@ type API interface {
 	AuthURL(state string) string
 	Exchange(ctx context.Context, code string) (refreshToken string, err error)
 	CreateCalendar(ctx context.Context, refreshToken, timezone string) (calendarID string, err error)
+	DeleteCalendar(ctx context.Context, refreshToken, calendarID string) error
 	Revoke(ctx context.Context, refreshToken string) error
 }
 
@@ -48,8 +49,8 @@ type Store interface {
 	DeleteState(ctx context.Context, state string) error
 	// TakeState deletes the state and returns its owner; ErrStateNotFound if it is unknown or expired.
 	TakeState(ctx context.Context, state string, now time.Time) (Owner, error)
-	// SaveAccount connects the account, replacing an earlier connection of the user.
-	SaveAccount(ctx context.Context, userID uuid.UUID, sealedToken []byte, calendarID string) error
+	// SaveAccount connects the account; saved is false if the user is already connected.
+	SaveAccount(ctx context.Context, userID uuid.UUID, sealedToken []byte, calendarID string) (saved bool, err error)
 	// SealedToken returns the user's sealed refresh token, or ErrNotConnected.
 	SealedToken(ctx context.Context, userID uuid.UUID) ([]byte, error)
 	Connected(ctx context.Context, userID uuid.UUID) (bool, error)
@@ -85,6 +86,10 @@ func (s *Service) ConnectURL(ctx context.Context, userID uuid.UUID) (string, err
 // Connect finishes signing in: it takes the state, gets a refresh token for code,
 // creates the user's "Belka" calendar and stores the account. It returns the user
 // to tell about it.
+//
+// Two sign-ins of one user can overlap (a new link taken while the first sign-in
+// still talks to Google). The first to save wins; the other deletes the calendar
+// it created. Its token is not revoked: Google would revoke the winner's access too.
 func (s *Service) Connect(ctx context.Context, state, code string) (Owner, error) {
 	owner, err := s.store.TakeState(ctx, state, s.now())
 	if err != nil {
@@ -102,8 +107,14 @@ func (s *Service) Connect(ctx context.Context, state, code string) (Owner, error
 	if err != nil {
 		return Owner{}, err
 	}
-	if err := s.store.SaveAccount(ctx, owner.UserID, sealed, calendarID); err != nil {
+	saved, err := s.store.SaveAccount(ctx, owner.UserID, sealed, calendarID)
+	if err != nil {
 		return Owner{}, err
+	}
+	if !saved {
+		if err := s.api.DeleteCalendar(ctx, refreshToken, calendarID); err != nil {
+			return Owner{}, fmt.Errorf("delete the calendar of an overlapping sign-in: %w", err)
+		}
 	}
 	return owner, nil
 }

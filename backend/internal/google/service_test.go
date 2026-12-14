@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -17,11 +18,18 @@ type fakeAPI struct {
 	exchangeErr error
 	revoked     []string
 	calendarTZ  string
+	created     int
+	deleted     []string
+	// duringExchange runs inside Exchange, to overlap another sign-in with this one.
+	duringExchange func()
 }
 
 func (f *fakeAPI) AuthURL(state string) string { return "https://accounts.example/auth?state=" + state }
 
 func (f *fakeAPI) Exchange(_ context.Context, code string) (string, error) {
+	if f.duringExchange != nil {
+		f.duringExchange()
+	}
 	if f.exchangeErr != nil {
 		return "", f.exchangeErr
 	}
@@ -30,7 +38,16 @@ func (f *fakeAPI) Exchange(_ context.Context, code string) (string, error) {
 
 func (f *fakeAPI) CreateCalendar(_ context.Context, _, timezone string) (string, error) {
 	f.calendarTZ = timezone
-	return "belka-calendar", nil
+	f.created++
+	if f.created == 1 {
+		return "belka-calendar", nil
+	}
+	return fmt.Sprintf("belka-calendar-%d", f.created), nil
+}
+
+func (f *fakeAPI) DeleteCalendar(_ context.Context, _, calendarID string) error {
+	f.deleted = append(f.deleted, calendarID)
+	return nil
 }
 
 func (f *fakeAPI) Revoke(_ context.Context, refreshToken string) error {
@@ -88,9 +105,12 @@ func (s *fakeStore) TakeState(_ context.Context, state string, now time.Time) (O
 	return s.owners[userID], nil
 }
 
-func (s *fakeStore) SaveAccount(_ context.Context, userID uuid.UUID, sealed []byte, calendarID string) error {
+func (s *fakeStore) SaveAccount(_ context.Context, userID uuid.UUID, sealed []byte, calendarID string) (bool, error) {
+	if _, ok := s.accounts[userID]; ok {
+		return false, nil
+	}
 	s.accounts[userID] = account{sealed: sealed, calendarID: calendarID}
-	return nil
+	return true, nil
 }
 
 func (s *fakeStore) SealedToken(_ context.Context, userID uuid.UUID) ([]byte, error) {
@@ -314,5 +334,40 @@ func TestDisconnectWithUnreadableToken(t *testing.T) {
 	}
 	if connected, _ := store.Connected(ctx, owner.UserID); connected {
 		t.Fatal("still connected: the user could not connect again")
+	}
+}
+
+func TestOverlappingSignInsKeepOneCalendar(t *testing.T) {
+	owner := Owner{UserID: uuid.New(), TelegramID: 42, Locale: i18n.EN, Timezone: "UTC"}
+	s, api, store := newTestService(t, owner)
+	ctx := t.Context()
+
+	first, err := s.ConnectURL(ctx, owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// While link A's sign-in talks to Google, the user takes link B and finishes it.
+	api.duringExchange = func() {
+		api.duringExchange = nil
+		second, err := s.ConnectURL(ctx, owner.UserID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Connect(ctx, stateOf(t, second), "b"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Connect(ctx, stateOf(t, first), "a"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := store.accounts[owner.UserID].calendarID; got != "belka-calendar" {
+		t.Fatalf("connected calendar = %q, want B's, saved first", got)
+	}
+	if len(api.deleted) != 1 || api.deleted[0] != "belka-calendar-2" {
+		t.Fatalf("deleted calendars = %v, want A's [belka-calendar-2]", api.deleted)
+	}
+	if len(api.revoked) != 0 {
+		t.Fatalf("revoked = %v: revoking would cut B's access too", api.revoked)
 	}
 }

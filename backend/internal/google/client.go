@@ -108,6 +108,23 @@ func (c *Client) CreateCalendar(ctx context.Context, refreshToken, timezone stri
 	return created.ID, nil
 }
 
+// DeleteCalendar deletes a calendar Belka created.
+func (c *Client) DeleteCalendar(ctx context.Context, refreshToken, calendarID string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.apiBase+"/calendars/"+url.PathEscape(calendarID), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.authorized(ctx, refreshToken).Do(req)
+	if err != nil {
+		return fmt.Errorf("delete calendar: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("delete calendar: %s: %s", resp.Status, readSnippet(resp.Body))
+	}
+	return nil
+}
+
 // Revoke revokes the refresh token and the access granted with it. A token that is
 // already invalid (the user revoked access in their Google account) counts as revoked.
 func (c *Client) Revoke(ctx context.Context, refreshToken string) error {

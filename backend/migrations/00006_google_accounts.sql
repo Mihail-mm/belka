@@ -1,8 +1,9 @@
 -- +goose Up
 -- A sign-in link in progress: the state Google sends back to the callback, single use.
+-- One per user: a new link replaces the old one, so two links cannot connect twice.
 CREATE TABLE google_oauth_states (
     state      text PRIMARY KEY,
-    user_id    uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    user_id    uuid NOT NULL UNIQUE REFERENCES users (id) ON DELETE CASCADE,
     expires_at timestamptz NOT NULL
 );
 

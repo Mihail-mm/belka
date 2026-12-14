@@ -75,14 +75,14 @@ func TestPGStore(t *testing.T) {
 	if _, err := s.SealedToken(ctx, u.ID); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("SealedToken before SaveAccount err = %v, want ErrNotConnected", err)
 	}
-	if err := s.SaveAccount(ctx, u.ID, []byte("first"), "cal-1"); err != nil {
-		t.Fatal(err)
+	if saved, err := s.SaveAccount(ctx, u.ID, []byte("first"), "cal-1"); err != nil || !saved {
+		t.Fatalf("SaveAccount = %v, %v; want saved", saved, err)
 	}
-	if err := s.SaveAccount(ctx, u.ID, []byte("second"), "cal-2"); err != nil { // reconnecting replaces
-		t.Fatal(err)
+	if saved, err := s.SaveAccount(ctx, u.ID, []byte("second"), "cal-2"); err != nil || saved { // an overlapping sign-in loses
+		t.Fatalf("second SaveAccount = %v, %v; want not saved", saved, err)
 	}
-	if sealed, err := s.SealedToken(ctx, u.ID); err != nil || string(sealed) != "second" {
-		t.Fatalf("SealedToken = %q, %v; want the latest token", sealed, err)
+	if sealed, err := s.SealedToken(ctx, u.ID); err != nil || string(sealed) != "first" {
+		t.Fatalf("SealedToken = %q, %v; want the first token", sealed, err)
 	}
 	if connected, err := s.Connected(ctx, u.ID); err != nil || !connected {
 		t.Fatalf("Connected after SaveAccount = %v, %v", connected, err)

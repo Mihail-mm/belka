@@ -16,6 +16,7 @@ type fakeGoogle struct {
 	revokeStatus int
 	revokeBody   string
 	calendarBody map[string]string // the last created calendar
+	deleted      string            // the last deleted calendar
 	revoked      string
 }
 
@@ -54,6 +55,14 @@ func (f *fakeGoogle) client(t *testing.T) *Client {
 			t.Error(err)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": "belka-cal@group.calendar.google.com"})
+	})
+	mux.HandleFunc("DELETE /calendar/v3/calendars/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer access-2" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		f.deleted = r.PathValue("id")
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /revoke", func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
@@ -100,6 +109,13 @@ func TestExchangeAndCreateCalendar(t *testing.T) {
 	}
 	if f.calendarBody["summary"] != "Belka" || f.calendarBody["timeZone"] != "Asia/Tbilisi" {
 		t.Fatalf("created calendar = %v", f.calendarBody)
+	}
+
+	if err := c.DeleteCalendar(t.Context(), refresh, id); err != nil {
+		t.Fatal(err)
+	}
+	if f.deleted != id {
+		t.Fatalf("deleted calendar %q, want %q", f.deleted, id)
 	}
 }
 
