@@ -1,0 +1,25 @@
+name: belka-edge
+
+# One Caddy for production and staging: only one process can bind ports 80 and 443.
+# It uses the host network to reach both bots on localhost.
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      BELKA_DOMAIN: ${BELKA_DOMAIN:?set BELKA_DOMAIN in /etc/belka/runtime.env}
+      BELKA_STAGING_DOMAIN: ${BELKA_STAGING_DOMAIN:?set BELKA_STAGING_DOMAIN in /etc/belka/runtime.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy-data:
+  caddy-config:

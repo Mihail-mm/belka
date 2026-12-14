@@ -1,0 +1,19 @@
+# Public HTTPS for both bots. Only Google's OAuth redirects are exposed; the health
+# endpoints and everything else stay on localhost.
+{$BELKA_DOMAIN} {
+	handle /oauth/google/* {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle {
+		respond 404
+	}
+}
+
+{$BELKA_STAGING_DOMAIN} {
+	handle /oauth/google/* {
+		reverse_proxy 127.0.0.1:8081
+	}
+	handle {
+		respond 404
+	}
+}

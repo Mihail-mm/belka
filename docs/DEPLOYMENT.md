@@ -58,6 +58,8 @@ Use a URL-safe value for `RESTIC_PASSWORD` as well, and save it in a password
 manager before placing it on the VPS. Set `BELKA_ALERT_CHAT_ID` to your Telegram
 user ID (for example, from @userinfobot); the install script refuses to run without
 it. Send `/start` to the production bot once so it is allowed to message you.
+Set `BELKA_DOMAIN` and `BELKA_STAGING_DOMAIN` as described in
+[Public HTTPS](#public-https).
 
 From a checkout of this repository, install the host scripts and systemd timer:
 
@@ -180,6 +182,33 @@ The staging database persists between deployments and receives that version's
 migrations. Reset it only if its test data is disposable; never point staging at
 the production database. Production and staging use separate Compose projects and
 volumes.
+
+## Public HTTPS
+
+Google sign-in redirects back to the bot over HTTPS, so the VPS serves two names:
+`BELKA_DOMAIN` for production and `BELKA_STAGING_DOMAIN` for staging. One Caddy
+container (Compose project `belka-edge`, `/opt/belka-edge`) obtains Let's Encrypt
+certificates for both and forwards only `/oauth/google/*` to the matching bot;
+every other path, including `/readyz`, answers `404`.
+
+1. Create DNS A records for both names pointing to the VPS address.
+2. Allow inbound TCP 80 (certificate issuance) and 443. With ufw:
+   `sudo ufw allow 80/tcp && sudo ufw allow 443/tcp`; also check the Webdock
+   firewall in its dashboard.
+3. Set both names in `/etc/belka/runtime.env` and run
+   `sudo bash deploy/install-host.sh`. It validates the Caddyfile, starts Caddy, and
+   reloads it after a change.
+4. Check from any machine. A certificate error or a timeout means DNS or the
+   firewall:
+
+   ```sh
+   curl -sS https://BELKA_DOMAIN/oauth/google/check; echo
+   curl -sS -o /dev/null -w '%{http_code}\n' https://BELKA_DOMAIN/readyz
+   ```
+
+   The first prints the bot's `404 page not found` (Caddy reached the bot; the
+   OAuth routes come later), the second prints Caddy's `404` with an empty body.
+   Repeat with `BELKA_STAGING_DOMAIN`. Caddy logs: `sudo docker logs belka-edge-caddy-1`.
 
 ## Voice capture
 

@@ -110,7 +110,8 @@ Operating details are in [docs/DEPLOYMENT.md](DEPLOYMENT.md).
 - Backups: `pg_dump` streamed into **restic** on Cloudflare R2, encrypted. Daily (kept 14 days) and before every
   production deploy (last 10 kept); a failed pre-deploy backup stops the deploy, and any failed backup sends a Telegram
   alert to the admin.
-- No domain needed for the MVP (bot uses long polling). Needed later for web and webhooks. **[RESEARCH]** cheapest option.
+- Domain with public HTTPS (one Caddy for production and staging) for Google sign-in redirects; the bot itself
+  still uses long polling. Only `/oauth/google/*` is exposed.
 - CI: GitHub Actions (lint, test, build image → GHCR, tagged with the commit SHA only).
 - CD: a merge to `main` deploys production over SSH as a restricted account that may only run the root-owned deploy
   script. The script pins the image by SHA, waits for `/readyz` and 30 more seconds of stable uptime, and rolls back to
