@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -77,8 +78,26 @@ func loadGoogle() (*Google, error) {
 			return nil, fmt.Errorf("%s is required when BELKA_GOOGLE_CLIENT_ID is set", name)
 		}
 	}
-	if !strings.HasPrefix(g.PublicURL, "https://") {
-		return nil, fmt.Errorf("BELKA_PUBLIC_URL %q must start with https://: Google redirects only to HTTPS", g.PublicURL)
+	if err := checkPublicURL(g.PublicURL); err != nil {
+		return nil, fmt.Errorf("BELKA_PUBLIC_URL %q: %w", g.PublicURL, err)
 	}
 	return &g, nil
+}
+
+// checkPublicURL accepts a bare HTTPS origin, such as https://belka.example.com:
+// the OAuth callback path is appended to it.
+func checkPublicURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	switch {
+	case u.Scheme != "https":
+		return errors.New("must be https: Google redirects only to HTTPS")
+	case u.Hostname() == "":
+		return errors.New("has no host")
+	case u.User != nil, u.Path != "", u.RawQuery != "", u.Fragment != "", u.ForceQuery:
+		return errors.New("must be just scheme and host, like https://belka.example.com")
+	}
+	return nil
 }

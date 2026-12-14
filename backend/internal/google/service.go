@@ -17,8 +17,10 @@ import (
 var (
 	// ErrStateNotFound: the sign-in link is unknown, already used or expired.
 	ErrStateNotFound = errors.New("sign-in state not found")
-	// ErrNotConnected: the user has no connected Google account.
+	// ErrNotConnected: the user has no connected Google account, or not the one asked about.
 	ErrNotConnected = errors.New("google account not connected")
+	// ErrAlreadyConnected: another sign-in of the user finished first; this one changed nothing.
+	ErrAlreadyConnected = errors.New("google account already connected")
 )
 
 // stateTTL is how long a sign-in link from /settings stays valid.
@@ -30,6 +32,14 @@ type Owner struct {
 	TelegramID int64
 	Locale     i18n.Locale
 	Timezone   string
+}
+
+// Account is a connected Google account. ID changes with every connection, so a
+// button made for one connection cannot disconnect the next one.
+type Account struct {
+	ID          uuid.UUID
+	CalendarID  string
+	SealedToken []byte
 }
 
 // API is Google's OAuth and Calendar API (Client).
@@ -51,10 +61,9 @@ type Store interface {
 	TakeState(ctx context.Context, state string, now time.Time) (Owner, error)
 	// SaveAccount connects the account; saved is false if the user is already connected.
 	SaveAccount(ctx context.Context, userID uuid.UUID, sealedToken []byte, calendarID string) (saved bool, err error)
-	// SealedToken returns the user's sealed refresh token, or ErrNotConnected.
-	SealedToken(ctx context.Context, userID uuid.UUID) ([]byte, error)
-	Connected(ctx context.Context, userID uuid.UUID) (bool, error)
-	DeleteAccount(ctx context.Context, userID uuid.UUID) error
+	// Account returns the user's connected account, or ErrNotConnected.
+	Account(ctx context.Context, userID uuid.UUID) (Account, error)
+	DeleteAccount(ctx context.Context, userID, accountID uuid.UUID) error
 }
 
 // Service connects and disconnects users' Google accounts.
@@ -89,7 +98,8 @@ func (s *Service) ConnectURL(ctx context.Context, userID uuid.UUID) (string, err
 //
 // Two sign-ins of one user can overlap (a new link taken while the first sign-in
 // still talks to Google). The first to save wins; the other deletes the calendar
-// it created. Its token is not revoked: Google would revoke the winner's access too.
+// it created and returns ErrAlreadyConnected. Its token is not revoked: if both
+// used the same Google account, Google would revoke the winner's access too.
 func (s *Service) Connect(ctx context.Context, state, code string) (Owner, error) {
 	owner, err := s.store.TakeState(ctx, state, s.now())
 	if err != nil {
@@ -99,24 +109,41 @@ func (s *Service) Connect(ctx context.Context, state, code string) (Owner, error
 	if err != nil {
 		return Owner{}, err
 	}
-	calendarID, err := s.api.CreateCalendar(ctx, refreshToken, owner.Timezone)
+	sealed, err := s.cipher.Seal(refreshToken)
 	if err != nil {
 		return Owner{}, err
 	}
-	sealed, err := s.cipher.Seal(refreshToken)
+	calendarID, err := s.api.CreateCalendar(ctx, refreshToken, owner.Timezone)
 	if err != nil {
 		return Owner{}, err
 	}
 	saved, err := s.store.SaveAccount(ctx, owner.UserID, sealed, calendarID)
 	if err != nil {
-		return Owner{}, err
+		return s.afterFailedSave(ctx, owner, refreshToken, calendarID, err)
 	}
 	if !saved {
 		if err := s.api.DeleteCalendar(ctx, refreshToken, calendarID); err != nil {
-			return Owner{}, fmt.Errorf("delete the calendar of an overlapping sign-in: %w", err)
+			return Owner{}, fmt.Errorf("delete the calendar of an unsaved sign-in: %w", err)
 		}
+		return Owner{}, ErrAlreadyConnected
 	}
 	return owner, nil
+}
+
+// afterFailedSave finds out whether a failed SaveAccount saved calendarID after all
+// (the reply can be lost after the commit). If it did, the user is connected; if it
+// surely did not, the calendar is deleted. If the database cannot tell, the calendar
+// is kept: deleting a connected calendar would be worse than leaving an extra one.
+func (s *Service) afterFailedSave(ctx context.Context, owner Owner, refreshToken, calendarID string, saveErr error) (Owner, error) {
+	a, err := s.store.Account(ctx, owner.UserID)
+	switch {
+	case err == nil && a.CalendarID == calendarID:
+		return owner, nil
+	case err == nil || errors.Is(err, ErrNotConnected):
+		return Owner{}, errors.Join(saveErr, s.api.DeleteCalendar(ctx, refreshToken, calendarID))
+	default:
+		return Owner{}, errors.Join(saveErr, err)
+	}
 }
 
 // Cancel forgets the state of a sign-in the user cancelled on Google's consent screen.
@@ -124,32 +151,40 @@ func (s *Service) Cancel(ctx context.Context, state string) error {
 	return s.store.DeleteState(ctx, state)
 }
 
-// Connected reports whether the user has a connected Google account.
-func (s *Service) Connected(ctx context.Context, userID uuid.UUID) (bool, error) {
-	return s.store.Connected(ctx, userID)
+// Connection returns the ID of the user's connected account; ok is false if there is none.
+func (s *Service) Connection(ctx context.Context, userID uuid.UUID) (id uuid.UUID, ok bool, err error) {
+	a, err := s.store.Account(ctx, userID)
+	if errors.Is(err, ErrNotConnected) {
+		return uuid.Nil, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	return a.ID, true, nil
 }
 
 // Disconnect revokes Belka's access to the user's Google account and forgets it.
-// The "Belka" calendar stays in the user's Google account. Disconnecting twice
-// (an old settings screen pressed again) is not an error.
+// The "Belka" calendar stays in the user's Google account. accountID is the
+// connection the user saw: ErrNotConnected if it is gone (already disconnected,
+// maybe connected again since).
 //
 // If the stored token cannot be decrypted (BELKA_TOKEN_KEY was lost or changed),
 // Belka cannot revoke it: the account is forgotten anyway so the user can connect
 // again, and revokeManually tells them to remove the access in their Google Account.
-func (s *Service) Disconnect(ctx context.Context, userID uuid.UUID) (revokeManually bool, err error) {
-	sealed, err := s.store.SealedToken(ctx, userID)
-	if errors.Is(err, ErrNotConnected) {
-		return false, nil
-	}
+func (s *Service) Disconnect(ctx context.Context, userID, accountID uuid.UUID) (revokeManually bool, err error) {
+	a, err := s.store.Account(ctx, userID)
 	if err != nil {
 		return false, err
 	}
-	refreshToken, err := s.cipher.Open(sealed)
+	if a.ID != accountID {
+		return false, ErrNotConnected
+	}
+	refreshToken, err := s.cipher.Open(a.SealedToken)
 	if err != nil {
-		return true, s.store.DeleteAccount(ctx, userID)
+		return true, s.store.DeleteAccount(ctx, userID, a.ID)
 	}
 	if err := s.api.Revoke(ctx, refreshToken); err != nil {
 		return false, fmt.Errorf("disconnect google: %w", err)
 	}
-	return false, s.store.DeleteAccount(ctx, userID)
+	return false, s.store.DeleteAccount(ctx, userID, a.ID)
 }

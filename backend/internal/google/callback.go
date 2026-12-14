@@ -35,6 +35,8 @@ var (
 		"The link has expired", "Open /settings in Telegram and press «Google Calendar» again.")
 	pageScopes = page("Нужны оба разрешения", "Belka работает с календарём, только если разрешить оба пункта. Попробуйте ещё раз из /settings.",
 		"Both permissions are needed", "Belka works with your calendar only if you allow both items. Try again from /settings.")
+	pageAlready = page("Google Calendar уже подключён", "Другое подключение завершилось раньше этого, и подключённым осталось оно. Если нужен другой аккаунт, отключите Google Calendar в /settings и подключите снова.",
+		"Google Calendar is already connected", "Another sign-in finished before this one, and that one stays connected. If you need another account, disconnect Google Calendar in /settings and connect again.")
 	pageFailed = page("Не получилось подключить календарь", "Попробуйте ещё раз из /settings чуть позже.",
 		"Could not connect the calendar", "Try again from /settings a bit later.")
 )
@@ -54,6 +56,9 @@ func NewCallbackHandler(c Connector, m Messenger, logger *slog.Logger) http.Hand
 		switch {
 		case errors.Is(err, ErrStateNotFound):
 			writePage(w, http.StatusBadRequest, pageExpired)
+			return
+		case errors.Is(err, ErrAlreadyConnected):
+			writePage(w, http.StatusConflict, pageAlready)
 			return
 		case errors.Is(err, ErrScopesMissing):
 			writePage(w, http.StatusBadRequest, pageScopes)

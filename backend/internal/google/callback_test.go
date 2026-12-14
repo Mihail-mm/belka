@@ -56,6 +56,7 @@ func TestCallback(t *testing.T) {
 		{name: "connected", query: "state=s&code=c", wantStatus: http.StatusOK, wantPage: pageConnected, wantSent: true},
 		{name: "cancelled", query: "error=access_denied&state=s", wantStatus: http.StatusOK, wantPage: pageCancelled},
 		{name: "expired", query: "state=s&code=c", connectErr: ErrStateNotFound, wantStatus: http.StatusBadRequest, wantPage: pageExpired},
+		{name: "already connected", query: "state=s&code=c", connectErr: ErrAlreadyConnected, wantStatus: http.StatusConflict, wantPage: pageAlready},
 		{name: "scopes", query: "state=s&code=c", connectErr: ErrScopesMissing, wantStatus: http.StatusBadRequest, wantPage: pageScopes},
 		{name: "failed", query: "state=s&code=c", connectErr: errors.New("google is down"), wantStatus: http.StatusInternalServerError, wantPage: pageFailed},
 	}

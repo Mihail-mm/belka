@@ -92,32 +92,26 @@ func (s *PGStore) SaveAccount(ctx context.Context, userID uuid.UUID, sealedToken
 	return tag.RowsAffected() == 1, nil
 }
 
-// SealedToken implements Store.
-func (s *PGStore) SealedToken(ctx context.Context, userID uuid.UUID) ([]byte, error) {
-	var sealed []byte
-	err := s.pool.QueryRow(ctx, `SELECT refresh_token FROM google_accounts WHERE user_id = $1`, userID).Scan(&sealed)
+// Account implements Store.
+func (s *PGStore) Account(ctx context.Context, userID uuid.UUID) (Account, error) {
+	var a Account
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, calendar_id, refresh_token FROM google_accounts WHERE user_id = $1`, userID,
+	).Scan(&a.ID, &a.CalendarID, &a.SealedToken)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotConnected
+		return Account{}, ErrNotConnected
 	}
 	if err != nil {
-		return nil, fmt.Errorf("load google account: %w", err)
+		return Account{}, fmt.Errorf("load google account: %w", err)
 	}
-	return sealed, nil
-}
-
-// Connected implements Store.
-func (s *PGStore) Connected(ctx context.Context, userID uuid.UUID) (bool, error) {
-	var connected bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM google_accounts WHERE user_id = $1)`, userID).Scan(&connected)
-	if err != nil {
-		return false, fmt.Errorf("check google account: %w", err)
-	}
-	return connected, nil
+	return a, nil
 }
 
 // DeleteAccount implements Store.
-func (s *PGStore) DeleteAccount(ctx context.Context, userID uuid.UUID) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM google_accounts WHERE user_id = $1`, userID); err != nil {
+func (s *PGStore) DeleteAccount(ctx context.Context, userID, accountID uuid.UUID) error {
+	if _, err := s.pool.Exec(ctx,
+		`DELETE FROM google_accounts WHERE user_id = $1 AND id = $2`, userID, accountID,
+	); err != nil {
 		return fmt.Errorf("delete google account: %w", err)
 	}
 	return nil

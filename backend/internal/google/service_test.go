@@ -55,16 +55,16 @@ func (f *fakeAPI) Revoke(_ context.Context, refreshToken string) error {
 	return nil
 }
 
-type account struct {
-	sealed     []byte
-	calendarID string
-}
-
 type fakeStore struct {
 	owners   map[uuid.UUID]Owner
 	states   map[string]uuid.UUID
 	expiry   map[string]time.Time
-	accounts map[uuid.UUID]account
+	accounts map[uuid.UUID]Account
+	// saveErr fails SaveAccount; with saveCommits the account is saved before the error,
+	// like a reply lost after the commit. accountErr fails Account.
+	saveErr     error
+	saveCommits bool
+	accountErr  error
 }
 
 func newFakeStore(owners ...Owner) *fakeStore {
@@ -72,7 +72,7 @@ func newFakeStore(owners ...Owner) *fakeStore {
 		owners:   map[uuid.UUID]Owner{},
 		states:   map[string]uuid.UUID{},
 		expiry:   map[string]time.Time{},
-		accounts: map[uuid.UUID]account{},
+		accounts: map[uuid.UUID]Account{},
 	}
 	for _, o := range owners {
 		s.owners[o.UserID] = o
@@ -106,29 +106,49 @@ func (s *fakeStore) TakeState(_ context.Context, state string, now time.Time) (O
 }
 
 func (s *fakeStore) SaveAccount(_ context.Context, userID uuid.UUID, sealed []byte, calendarID string) (bool, error) {
-	if _, ok := s.accounts[userID]; ok {
-		return false, nil
+	if s.saveErr != nil && !s.saveCommits {
+		return false, s.saveErr
 	}
-	s.accounts[userID] = account{sealed: sealed, calendarID: calendarID}
-	return true, nil
+	if _, ok := s.accounts[userID]; ok {
+		return false, s.saveErr
+	}
+	s.accounts[userID] = Account{ID: uuid.New(), CalendarID: calendarID, SealedToken: sealed}
+	return s.saveErr == nil, s.saveErr
 }
 
-func (s *fakeStore) SealedToken(_ context.Context, userID uuid.UUID) ([]byte, error) {
+func (s *fakeStore) Account(_ context.Context, userID uuid.UUID) (Account, error) {
+	if s.accountErr != nil {
+		return Account{}, s.accountErr
+	}
 	a, ok := s.accounts[userID]
 	if !ok {
-		return nil, ErrNotConnected
+		return Account{}, ErrNotConnected
 	}
-	return a.sealed, nil
+	return a, nil
 }
 
-func (s *fakeStore) Connected(_ context.Context, userID uuid.UUID) (bool, error) {
-	_, ok := s.accounts[userID]
-	return ok, nil
-}
-
-func (s *fakeStore) DeleteAccount(_ context.Context, userID uuid.UUID) error {
-	delete(s.accounts, userID)
+func (s *fakeStore) DeleteAccount(_ context.Context, userID, accountID uuid.UUID) error {
+	if s.accounts[userID].ID == accountID {
+		delete(s.accounts, userID)
+	}
 	return nil
+}
+
+// connect connects owner through a fresh link and returns the connection ID.
+func connect(t *testing.T, s *Service, owner Owner) uuid.UUID {
+	t.Helper()
+	url, err := s.ConnectURL(t.Context(), owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Connect(t.Context(), stateOf(t, url), "code"); err != nil {
+		t.Fatal(err)
+	}
+	id, ok, err := s.Connection(t.Context(), owner.UserID)
+	if err != nil || !ok {
+		t.Fatalf("Connection = %v, %v after Connect", ok, err)
+	}
+	return id
 }
 
 func newTestService(t *testing.T, owners ...Owner) (*Service, *fakeAPI, *fakeStore) {
@@ -174,13 +194,13 @@ func TestConnect(t *testing.T) {
 		t.Fatalf("calendar timezone = %q, want %q", api.calendarTZ, owner.Timezone)
 	}
 	a := store.accounts[owner.UserID]
-	if a.calendarID != "belka-calendar" {
-		t.Fatalf("calendar ID = %q", a.calendarID)
+	if a.CalendarID != "belka-calendar" {
+		t.Fatalf("calendar ID = %q", a.CalendarID)
 	}
-	if token, err := s.cipher.Open(a.sealed); err != nil || token != "refresh-code" {
+	if token, err := s.cipher.Open(a.SealedToken); err != nil || token != "refresh-code" {
 		t.Fatalf("stored token opens to %q, %v; want the refresh token", token, err)
 	}
-	if strings.Contains(string(a.sealed), "refresh-code") {
+	if strings.Contains(string(a.SealedToken), "refresh-code") {
 		t.Fatal("refresh token is stored in plain text")
 	}
 }
@@ -241,31 +261,46 @@ func TestConnectExchangeFails(t *testing.T) {
 
 func TestDisconnect(t *testing.T) {
 	owner := Owner{UserID: uuid.New(), TelegramID: 42, Locale: i18n.EN, Timezone: "UTC"}
-	s, api, store := newTestService(t, owner)
+	s, api, _ := newTestService(t, owner)
 	ctx := t.Context()
-	url, err := s.ConnectURL(ctx, owner.UserID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Connect(ctx, stateOf(t, url), "code"); err != nil {
-		t.Fatal(err)
-	}
+	id := connect(t, s, owner)
 
-	if manually, err := s.Disconnect(ctx, owner.UserID); err != nil || manually {
+	if manually, err := s.Disconnect(ctx, owner.UserID, id); err != nil || manually {
 		t.Fatalf("Disconnect = %v, %v; want revoked by Belka", manually, err)
 	}
 	if len(api.revoked) != 1 || api.revoked[0] != "refresh-code" {
 		t.Fatalf("revoked = %v, want the refresh token", api.revoked)
 	}
-	if connected, _ := store.Connected(ctx, owner.UserID); connected {
+	if _, ok, _ := s.Connection(ctx, owner.UserID); ok {
 		t.Fatal("still connected after Disconnect")
 	}
 
-	if _, err := s.Disconnect(ctx, owner.UserID); err != nil {
-		t.Fatalf("second Disconnect: %v", err)
+	if _, err := s.Disconnect(ctx, owner.UserID, id); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("second Disconnect err = %v, want ErrNotConnected", err)
 	}
 	if len(api.revoked) != 1 {
 		t.Fatal("second Disconnect revoked again")
+	}
+}
+
+func TestDisconnectOldConnectionKeepsNewOne(t *testing.T) {
+	owner := Owner{UserID: uuid.New(), TelegramID: 42, Locale: i18n.EN, Timezone: "UTC"}
+	s, api, _ := newTestService(t, owner)
+	ctx := t.Context()
+	old := connect(t, s, owner)
+	if _, err := s.Disconnect(ctx, owner.UserID, old); err != nil {
+		t.Fatal(err)
+	}
+	current := connect(t, s, owner)
+
+	if _, err := s.Disconnect(ctx, owner.UserID, old); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("Disconnect of the old connection err = %v, want ErrNotConnected", err)
+	}
+	if id, ok, _ := s.Connection(ctx, owner.UserID); !ok || id != current {
+		t.Fatal("an old button disconnected the new connection")
+	}
+	if len(api.revoked) != 1 {
+		t.Fatalf("revoked = %v, want only the old token", api.revoked)
 	}
 }
 
@@ -320,9 +355,10 @@ func TestDisconnectWithUnreadableToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.accounts[owner.UserID] = account{sealed: sealed, calendarID: "belka-calendar"}
+	id := uuid.New()
+	store.accounts[owner.UserID] = Account{ID: id, CalendarID: "belka-calendar", SealedToken: sealed}
 
-	manually, err := s.Disconnect(ctx, owner.UserID)
+	manually, err := s.Disconnect(ctx, owner.UserID, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +368,7 @@ func TestDisconnectWithUnreadableToken(t *testing.T) {
 	if len(api.revoked) != 0 {
 		t.Fatalf("revoked = %v, want nothing: the token cannot be read", api.revoked)
 	}
-	if connected, _ := store.Connected(ctx, owner.UserID); connected {
+	if _, ok, _ := s.Connection(ctx, owner.UserID); ok {
 		t.Fatal("still connected: the user could not connect again")
 	}
 }
@@ -357,11 +393,11 @@ func TestOverlappingSignInsKeepOneCalendar(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.Connect(ctx, stateOf(t, first), "a"); err != nil {
-		t.Fatal(err)
+	if _, err := s.Connect(ctx, stateOf(t, first), "a"); !errors.Is(err, ErrAlreadyConnected) {
+		t.Fatalf("the late sign-in err = %v, want ErrAlreadyConnected", err)
 	}
 
-	if got := store.accounts[owner.UserID].calendarID; got != "belka-calendar" {
+	if got := store.accounts[owner.UserID].CalendarID; got != "belka-calendar" {
 		t.Fatalf("connected calendar = %q, want B's, saved first", got)
 	}
 	if len(api.deleted) != 1 || api.deleted[0] != "belka-calendar-2" {
@@ -369,5 +405,39 @@ func TestOverlappingSignInsKeepOneCalendar(t *testing.T) {
 	}
 	if len(api.revoked) != 0 {
 		t.Fatalf("revoked = %v: revoking would cut B's access too", api.revoked)
+	}
+}
+
+func TestConnectSaveFails(t *testing.T) {
+	saveErr := errors.New("database is down")
+	tests := []struct {
+		name        string
+		saveCommits bool
+		accountErr  error
+		wantErr     bool
+		wantDeleted bool
+	}{
+		{name: "not saved: the calendar is deleted", wantErr: true, wantDeleted: true},
+		{name: "saved, reply lost: connected", saveCommits: true},
+		{name: "unknown: the calendar is kept", accountErr: errors.New("still down"), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			owner := Owner{UserID: uuid.New(), TelegramID: 42, Locale: i18n.EN, Timezone: "UTC"}
+			s, api, store := newTestService(t, owner)
+			store.saveErr, store.saveCommits, store.accountErr = saveErr, tt.saveCommits, tt.accountErr
+			url, err := s.ConnectURL(t.Context(), owner.UserID)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = s.Connect(t.Context(), stateOf(t, url), "code")
+			if (err != nil) != tt.wantErr || (tt.wantErr && !errors.Is(err, saveErr)) {
+				t.Fatalf("Connect err = %v, want the save error: %v", err, tt.wantErr)
+			}
+			if deleted := len(api.deleted) == 1; deleted != tt.wantDeleted {
+				t.Fatalf("deleted calendars = %v, want deleted = %v", api.deleted, tt.wantDeleted)
+			}
+		})
 	}
 }

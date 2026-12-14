@@ -8,9 +8,11 @@ CREATE TABLE google_oauth_states (
 );
 
 -- A connected Google account. The refresh token is sealed with AES-GCM (BELKA_TOKEN_KEY),
--- so a database dump alone does not give access to the user's calendar.
+-- so a database dump alone does not give access to the user's calendar. id is new on
+-- every connection: an old Disconnect button cannot disconnect a later connection.
 CREATE TABLE google_accounts (
     user_id       uuid PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    id            uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
     refresh_token bytea NOT NULL,
     calendar_id   text NOT NULL CHECK (length(calendar_id) > 0),
     connected_at  timestamptz NOT NULL DEFAULT now()

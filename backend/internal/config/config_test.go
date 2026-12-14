@@ -53,6 +53,11 @@ func TestLoadGoogle(t *testing.T) {
 		{name: "missing token key", change: map[string]string{"BELKA_TOKEN_KEY": ""}, wantErr: true},
 		{name: "missing public URL", change: map[string]string{"BELKA_PUBLIC_URL": ""}, wantErr: true},
 		{name: "plain HTTP", change: map[string]string{"BELKA_PUBLIC_URL": "http://belka.example.com"}, wantErr: true},
+		{name: "query", change: map[string]string{"BELKA_PUBLIC_URL": "https://belka.example.com?foo=bar"}, wantErr: true},
+		{name: "fragment", change: map[string]string{"BELKA_PUBLIC_URL": "https://belka.example.com#top"}, wantErr: true},
+		{name: "path", change: map[string]string{"BELKA_PUBLIC_URL": "https://belka.example.com/belka"}, wantErr: true},
+		{name: "no host", change: map[string]string{"BELKA_PUBLIC_URL": "https://"}, wantErr: true},
+		{name: "user info", change: map[string]string{"BELKA_PUBLIC_URL": "https://me@belka.example.com"}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

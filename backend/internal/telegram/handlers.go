@@ -69,9 +69,11 @@ type Dialogs interface {
 // Google connects and disconnects the user's Google Calendar.
 type Google interface {
 	ConnectURL(ctx context.Context, userID uuid.UUID) (string, error)
-	Connected(ctx context.Context, userID uuid.UUID) (bool, error)
-	// Disconnect forgets the account; revokeManually: Belka could not revoke its access at Google.
-	Disconnect(ctx context.Context, userID uuid.UUID) (revokeManually bool, err error)
+	// Connection returns the ID of the user's connection; ok is false if not connected.
+	Connection(ctx context.Context, userID uuid.UUID) (id uuid.UUID, ok bool, err error)
+	// Disconnect forgets the connection accountID, or returns google.ErrNotConnected if it is gone;
+	// revokeManually: Belka could not revoke its access at Google.
+	Disconnect(ctx context.Context, userID, accountID uuid.UUID) (revokeManually bool, err error)
 }
 
 // Button is an inline keyboard button: it sends Data back to the bot, or opens URL if set.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Mihail-mm/belka/backend/internal/google"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/rituals"
 )
@@ -180,24 +181,32 @@ func TestTypeRitualTime(t *testing.T) {
 	}
 }
 
-// fakeGoogle connects whoever asks for a link; the test flips connected itself, like the OAuth callback would.
+// fakeGoogle connects whoever asks for a link; the test connects users itself, like the OAuth callback would.
 type fakeGoogle struct {
-	connected      map[uuid.UUID]bool
-	disconnected   []uuid.UUID
+	connections    map[uuid.UUID]uuid.UUID // user ID → connection ID
+	disconnected   []uuid.UUID             // connection IDs
 	revokeManually bool
 }
+
+func newFakeGoogle() *fakeGoogle { return &fakeGoogle{connections: map[uuid.UUID]uuid.UUID{}} }
+
+func (f *fakeGoogle) connect(userID uuid.UUID) { f.connections[userID] = uuid.New() }
 
 func (f *fakeGoogle) ConnectURL(_ context.Context, userID uuid.UUID) (string, error) {
 	return "https://example.com/connect?user=" + userID.String(), nil
 }
 
-func (f *fakeGoogle) Connected(_ context.Context, userID uuid.UUID) (bool, error) {
-	return f.connected[userID], nil
+func (f *fakeGoogle) Connection(_ context.Context, userID uuid.UUID) (uuid.UUID, bool, error) {
+	id, ok := f.connections[userID]
+	return id, ok, nil
 }
 
-func (f *fakeGoogle) Disconnect(_ context.Context, userID uuid.UUID) (bool, error) {
-	delete(f.connected, userID)
-	f.disconnected = append(f.disconnected, userID)
+func (f *fakeGoogle) Disconnect(_ context.Context, userID, accountID uuid.UUID) (bool, error) {
+	if id, ok := f.connections[userID]; !ok || id != accountID {
+		return false, google.ErrNotConnected
+	}
+	delete(f.connections, userID)
+	f.disconnected = append(f.disconnected, accountID)
 	return f.revokeManually, nil
 }
 
@@ -220,7 +229,7 @@ func TestSettingsWithoutGoogle(t *testing.T) {
 func TestConnectGoogle(t *testing.T) {
 	x := newHarness(t)
 	u := x.registered()
-	g := &fakeGoogle{connected: map[uuid.UUID]bool{}}
+	g := newFakeGoogle()
 	x.h.google = g
 
 	settings := last(x.settingsCmd())
@@ -232,22 +241,24 @@ func TestConnectGoogle(t *testing.T) {
 		t.Fatalf("connect button = %+v, want a link button", link)
 	}
 
-	g.connected[u.ID] = true
+	g.connect(u.ID)
 	wantText(t, last(x.settingsCmd()), "Google Calendar: connected")
 }
 
 func TestDisconnectGoogle(t *testing.T) {
 	x := newHarness(t)
 	u := x.registered()
-	g := &fakeGoogle{connected: map[uuid.UUID]bool{u.ID: true}}
+	g := newFakeGoogle()
+	g.connect(u.ID)
+	connection := g.connections[u.ID]
 	x.h.google = g
 
 	screen := *x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.GoogleButton)).Replace
 	wantText(t, screen, i18n.T(i18n.EN, i18n.GoogleConnectedHint))
 	r := *x.press(screen, i18n.T(i18n.EN, i18n.GoogleDisconnectButton)).Replace
 
-	if len(g.disconnected) != 1 || g.disconnected[0] != u.ID {
-		t.Fatalf("disconnected = %v, want [%s]", g.disconnected, u.ID)
+	if len(g.disconnected) != 1 || g.disconnected[0] != connection {
+		t.Fatalf("disconnected = %v, want [%s]", g.disconnected, connection)
 	}
 	wantText(t, r, i18n.T(i18n.EN, i18n.GoogleDisconnected))
 	wantText(t, r, "Google Calendar: not connected")
@@ -256,10 +267,38 @@ func TestDisconnectGoogle(t *testing.T) {
 	}
 }
 
+func TestOldDisconnectButtonKeepsNewConnection(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	g := newFakeGoogle()
+	g.connect(u.ID)
+	x.h.google = g
+
+	// Two settings messages show the same connection; the first one disconnects it.
+	first := *x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.GoogleButton)).Replace
+	second := *x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.GoogleButton)).Replace
+	x.press(first, i18n.T(i18n.EN, i18n.GoogleDisconnectButton))
+	g.connect(u.ID)
+	current := g.connections[u.ID]
+
+	r := *x.press(second, i18n.T(i18n.EN, i18n.GoogleDisconnectButton)).Replace
+
+	if g.connections[u.ID] != current {
+		t.Fatal("an old button disconnected the new connection")
+	}
+	wantText(t, r, "Google Calendar: connected")
+	if strings.Contains(r.Text, i18n.T(i18n.EN, i18n.GoogleDisconnected)) {
+		t.Fatalf("an old button reports a disconnect: %q", r.Text)
+	}
+}
+
 func TestDisconnectGoogleWithUnreadableToken(t *testing.T) {
 	x := newHarness(t)
 	u := x.registered()
-	x.h.google = &fakeGoogle{connected: map[uuid.UUID]bool{u.ID: true}, revokeManually: true}
+	g := newFakeGoogle()
+	g.connect(u.ID)
+	g.revokeManually = true
+	x.h.google = g
 
 	screen := *x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.GoogleButton)).Replace
 	r := *x.press(screen, i18n.T(i18n.EN, i18n.GoogleDisconnectButton)).Replace

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
 	"github.com/Mihail-mm/belka/backend/internal/postgres/postgrestest"
@@ -69,11 +71,8 @@ func TestPGStore(t *testing.T) {
 		t.Fatalf("TakeState of a deleted state err = %v, want ErrStateNotFound", err)
 	}
 
-	if connected, err := s.Connected(ctx, u.ID); err != nil || connected {
-		t.Fatalf("Connected before SaveAccount = %v, %v", connected, err)
-	}
-	if _, err := s.SealedToken(ctx, u.ID); !errors.Is(err, ErrNotConnected) {
-		t.Fatalf("SealedToken before SaveAccount err = %v, want ErrNotConnected", err)
+	if _, err := s.Account(ctx, u.ID); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("Account before SaveAccount err = %v, want ErrNotConnected", err)
 	}
 	if saved, err := s.SaveAccount(ctx, u.ID, []byte("first"), "cal-1"); err != nil || !saved {
 		t.Fatalf("SaveAccount = %v, %v; want saved", saved, err)
@@ -81,17 +80,21 @@ func TestPGStore(t *testing.T) {
 	if saved, err := s.SaveAccount(ctx, u.ID, []byte("second"), "cal-2"); err != nil || saved { // an overlapping sign-in loses
 		t.Fatalf("second SaveAccount = %v, %v; want not saved", saved, err)
 	}
-	if sealed, err := s.SealedToken(ctx, u.ID); err != nil || string(sealed) != "first" {
-		t.Fatalf("SealedToken = %q, %v; want the first token", sealed, err)
-	}
-	if connected, err := s.Connected(ctx, u.ID); err != nil || !connected {
-		t.Fatalf("Connected after SaveAccount = %v, %v", connected, err)
+	a, err := s.Account(ctx, u.ID)
+	if err != nil || string(a.SealedToken) != "first" || a.CalendarID != "cal-1" || a.ID == uuid.Nil {
+		t.Fatalf("Account = %+v, %v; want the first one with an ID", a, err)
 	}
 
-	if err := s.DeleteAccount(ctx, u.ID); err != nil {
+	if err := s.DeleteAccount(ctx, u.ID, uuid.New()); err != nil { // another connection's ID
 		t.Fatal(err)
 	}
-	if connected, err := s.Connected(ctx, u.ID); err != nil || connected {
-		t.Fatalf("Connected after DeleteAccount = %v, %v", connected, err)
+	if _, err := s.Account(ctx, u.ID); err != nil {
+		t.Fatalf("DeleteAccount with a foreign ID deleted the account: %v", err)
+	}
+	if err := s.DeleteAccount(ctx, u.ID, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Account(ctx, u.ID); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("Account after DeleteAccount err = %v, want ErrNotConnected", err)
 	}
 }
