@@ -22,6 +22,7 @@ type fakeAPI struct {
 	deleted     []string
 	// duringExchange runs inside Exchange, to overlap another sign-in with this one.
 	duringExchange func()
+	calendarCtxErr error // the context's error when CreateCalendar was called
 }
 
 func (f *fakeAPI) AuthURL(state string) string { return "https://accounts.example/auth?state=" + state }
@@ -36,7 +37,8 @@ func (f *fakeAPI) Exchange(_ context.Context, code string) (string, error) {
 	return "refresh-" + code, nil
 }
 
-func (f *fakeAPI) CreateCalendar(_ context.Context, _, timezone string) (string, error) {
+func (f *fakeAPI) CreateCalendar(ctx context.Context, _, timezone string) (string, error) {
+	f.calendarCtxErr = ctx.Err()
 	f.calendarTZ = timezone
 	f.created++
 	if f.created == 1 {
@@ -60,11 +62,10 @@ type fakeStore struct {
 	states   map[string]uuid.UUID
 	expiry   map[string]time.Time
 	accounts map[uuid.UUID]Account
-	// saveErr fails SaveAccount; with saveCommits the account is saved before the error,
-	// like a reply lost after the commit. accountErr fails Account.
-	saveErr     error
+	// saveErrs fail the next SaveAccount calls, one each; with saveCommits a failing
+	// call saves the account first, like a reply lost after the commit.
+	saveErrs    []error
 	saveCommits bool
-	accountErr  error
 }
 
 func newFakeStore(owners ...Owner) *fakeStore {
@@ -106,20 +107,21 @@ func (s *fakeStore) TakeState(_ context.Context, state string, now time.Time) (O
 }
 
 func (s *fakeStore) SaveAccount(_ context.Context, userID uuid.UUID, sealed []byte, calendarID string) (bool, error) {
-	if s.saveErr != nil && !s.saveCommits {
-		return false, s.saveErr
+	var saveErr error
+	if len(s.saveErrs) > 0 {
+		saveErr, s.saveErrs = s.saveErrs[0], s.saveErrs[1:]
+	}
+	if saveErr != nil && !s.saveCommits {
+		return false, saveErr
 	}
 	if _, ok := s.accounts[userID]; ok {
-		return false, s.saveErr
+		return false, saveErr
 	}
 	s.accounts[userID] = Account{ID: uuid.New(), CalendarID: calendarID, SealedToken: sealed}
-	return s.saveErr == nil, s.saveErr
+	return saveErr == nil, saveErr
 }
 
 func (s *fakeStore) Account(_ context.Context, userID uuid.UUID) (Account, error) {
-	if s.accountErr != nil {
-		return Account{}, s.accountErr
-	}
 	a, ok := s.accounts[userID]
 	if !ok {
 		return Account{}, ErrNotConnected
@@ -411,33 +413,56 @@ func TestOverlappingSignInsKeepOneCalendar(t *testing.T) {
 func TestConnectSaveFails(t *testing.T) {
 	saveErr := errors.New("database is down")
 	tests := []struct {
-		name        string
-		saveCommits bool
-		accountErr  error
-		wantErr     bool
-		wantDeleted bool
+		name          string
+		saveErrs      []error
+		saveCommits   bool
+		wantConnected bool
 	}{
-		{name: "not saved: the calendar is deleted", wantErr: true, wantDeleted: true},
-		{name: "saved, reply lost: connected", saveCommits: true},
-		{name: "unknown: the calendar is kept", accountErr: errors.New("still down"), wantErr: true},
+		{name: "the retry saves", saveErrs: []error{saveErr}, wantConnected: true},
+		{name: "the first save committed, its reply was lost", saveErrs: []error{saveErr}, saveCommits: true, wantConnected: true},
+		{name: "both fail: the calendar is kept", saveErrs: []error{saveErr, saveErr}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			owner := Owner{UserID: uuid.New(), TelegramID: 42, Locale: i18n.EN, Timezone: "UTC"}
 			s, api, store := newTestService(t, owner)
-			store.saveErr, store.saveCommits, store.accountErr = saveErr, tt.saveCommits, tt.accountErr
+			store.saveErrs, store.saveCommits = tt.saveErrs, tt.saveCommits
 			url, err := s.ConnectURL(t.Context(), owner.UserID)
 			if err != nil {
 				t.Fatal(err)
 			}
 
 			_, err = s.Connect(t.Context(), stateOf(t, url), "code")
-			if (err != nil) != tt.wantErr || (tt.wantErr && !errors.Is(err, saveErr)) {
-				t.Fatalf("Connect err = %v, want the save error: %v", err, tt.wantErr)
+			if tt.wantConnected && err != nil {
+				t.Fatalf("Connect err = %v, want connected", err)
 			}
-			if deleted := len(api.deleted) == 1; deleted != tt.wantDeleted {
-				t.Fatalf("deleted calendars = %v, want deleted = %v", api.deleted, tt.wantDeleted)
+			if !tt.wantConnected && !errors.Is(err, saveErr) {
+				t.Fatalf("Connect err = %v, want the save error", err)
+			}
+			if len(api.deleted) != 0 {
+				t.Fatalf("deleted calendars = %v, want none", api.deleted)
 			}
 		})
+	}
+}
+
+func TestConnectFinishesAfterTheBrowserLeaves(t *testing.T) {
+	owner := Owner{UserID: uuid.New(), TelegramID: 42, Locale: i18n.EN, Timezone: "UTC"}
+	s, api, store := newTestService(t, owner)
+	url, err := s.ConnectURL(t.Context(), owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	api.duringExchange = cancel // the user closes the tab while Belka talks to Google
+
+	if _, err := s.Connect(ctx, stateOf(t, url), "code"); err != nil {
+		t.Fatal(err)
+	}
+	if api.calendarCtxErr != nil {
+		t.Fatalf("the calendar was created with a dead context: %v", api.calendarCtxErr)
+	}
+	if _, ok := store.accounts[owner.UserID]; !ok {
+		t.Fatal("the account was not saved")
 	}
 }

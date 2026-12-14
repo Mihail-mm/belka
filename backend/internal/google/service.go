@@ -26,6 +26,9 @@ var (
 // stateTTL is how long a sign-in link from /settings stays valid.
 const stateTTL = 10 * time.Minute
 
+// finishTimeout bounds a sign-in after its link is used up; see Connect.
+const finishTimeout = 30 * time.Second
+
 // Owner is the user a sign-in link was made for.
 type Owner struct {
 	UserID     uuid.UUID
@@ -100,11 +103,17 @@ func (s *Service) ConnectURL(ctx context.Context, userID uuid.UUID) (string, err
 // still talks to Google). The first to save wins; the other deletes the calendar
 // it created and returns ErrAlreadyConnected. Its token is not revoked: if both
 // used the same Google account, Google would revoke the winner's access too.
+//
+// Once the link is used up, the sign-in is finished even if the browser goes away
+// (the request context is cancelled): the user has already agreed in Google, and
+// stopping halfway could leave a calendar nobody owns.
 func (s *Service) Connect(ctx context.Context, state, code string) (Owner, error) {
 	owner, err := s.store.TakeState(ctx, state, s.now())
 	if err != nil {
 		return Owner{}, err
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+	defer cancel()
 	refreshToken, err := s.api.Exchange(ctx, code)
 	if err != nil {
 		return Owner{}, err
@@ -117,33 +126,38 @@ func (s *Service) Connect(ctx context.Context, state, code string) (Owner, error
 	if err != nil {
 		return Owner{}, err
 	}
-	saved, err := s.store.SaveAccount(ctx, owner.UserID, sealed, calendarID)
+	ours, err := s.saveAccount(ctx, owner.UserID, sealed, calendarID)
 	if err != nil {
-		return s.afterFailedSave(ctx, owner, refreshToken, calendarID, err)
+		return Owner{}, err // the calendar is kept: it may be connected after all
 	}
-	if !saved {
+	if !ours {
 		if err := s.api.DeleteCalendar(ctx, refreshToken, calendarID); err != nil {
-			return Owner{}, fmt.Errorf("delete the calendar of an unsaved sign-in: %w", err)
+			return Owner{}, fmt.Errorf("delete the calendar of an overlapping sign-in: %w", err)
 		}
 		return Owner{}, ErrAlreadyConnected
 	}
 	return owner, nil
 }
 
-// afterFailedSave finds out whether a failed SaveAccount saved calendarID after all
-// (the reply can be lost after the commit). If it did, the user is connected; if it
-// surely did not, the calendar is deleted. If the database cannot tell, the calendar
-// is kept: deleting a connected calendar would be worse than leaving an extra one.
-func (s *Service) afterFailedSave(ctx context.Context, owner Owner, refreshToken, calendarID string, saveErr error) (Owner, error) {
-	a, err := s.store.Account(ctx, owner.UserID)
-	switch {
-	case err == nil && a.CalendarID == calendarID:
-		return owner, nil
-	case err == nil || errors.Is(err, ErrNotConnected):
-		return Owner{}, errors.Join(saveErr, s.api.DeleteCalendar(ctx, refreshToken, calendarID))
-	default:
-		return Owner{}, errors.Join(saveErr, err)
+// saveAccount saves the account and reports whether the user ends up connected to
+// calendarID (ours) or to another sign-in's calendar.
+//
+// A failed save may still commit (the reply was lost). It is tried once more with
+// the same values: the second insert waits on the user_id key for a first one still
+// in progress, so afterwards the row shows for sure whose calendar is connected.
+func (s *Service) saveAccount(ctx context.Context, userID uuid.UUID, sealed []byte, calendarID string) (ours bool, err error) {
+	saved, err := s.store.SaveAccount(ctx, userID, sealed, calendarID)
+	if err != nil {
+		saved, err = s.store.SaveAccount(ctx, userID, sealed, calendarID)
 	}
+	if err != nil || saved {
+		return saved, err
+	}
+	a, err := s.store.Account(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return a.CalendarID == calendarID, nil
 }
 
 // Cancel forgets the state of a sign-in the user cancelled on Google's consent screen.

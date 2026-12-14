@@ -7,6 +7,7 @@ import (
 	"html"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 )
@@ -68,7 +69,10 @@ func NewCallbackHandler(c Connector, m Messenger, logger *slog.Logger) http.Hand
 			writePage(w, http.StatusInternalServerError, pageFailed)
 			return
 		}
-		if err := m.SendText(r.Context(), owner.TelegramID, i18n.T(owner.Locale, i18n.GoogleConnected)); err != nil {
+		// The account is connected even if the browser has gone, so tell the user anyway.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		defer cancel()
+		if err := m.SendText(ctx, owner.TelegramID, i18n.T(owner.Locale, i18n.GoogleConnected)); err != nil {
 			logger.Error("tell user google is connected", "telegram_user_id", owner.TelegramID, "err", err)
 		}
 		writePage(w, http.StatusOK, pageConnected)
