@@ -99,11 +99,13 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 }
 
 // Complete marks an open next action, waiting-for or calendar item as done
-// and cancels its pending reminders. Returns ErrNotOpen if there is no such open item.
+// and cancels its pending reminders; a calendar item is marked for a push to Google.
+// Returns ErrNotOpen if there is no such open item.
 func (s *Service) Complete(ctx context.Context, userID, itemID uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
-			UPDATE items SET completed_at = now(), updated_at = now()
+			UPDATE items SET completed_at = now(), updated_at = now(),
+			       google_push_at = CASE WHEN list = 'calendar' THEN now() ELSE google_push_at END
 			WHERE id = $1 AND user_id = $2 AND completed_at IS NULL
 			  AND list IN ('next', 'waiting', 'calendar')`, itemID, userID)
 		if err != nil {

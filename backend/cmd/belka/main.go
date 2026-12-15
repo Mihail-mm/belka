@@ -59,17 +59,23 @@ func run(logger *slog.Logger) error {
 	if !voiceEnabled {
 		logger.Warn("voice capture is off: BELKA_OPENAI_API_KEY is not set")
 	}
-	var googleService *google.Service
-	var calendar telegram.Google // stays a nil interface when Google Calendar is off
+	var (
+		googleService *google.Service
+		googleClient  *google.Client
+		googleStore   *google.PGStore
+		tokenCipher   *google.Cipher
+		calendar      telegram.Google // stays a nil interface when Google Calendar is off
+	)
 	if cfg.Google == nil {
 		logger.Warn("Google Calendar is off: BELKA_GOOGLE_CLIENT_ID is not set")
 	} else {
-		cipher, err := google.NewCipher(cfg.Google.TokenKey)
+		tokenCipher, err = google.NewCipher(cfg.Google.TokenKey)
 		if err != nil {
 			return fmt.Errorf("BELKA_TOKEN_KEY: %w", err)
 		}
-		client := google.NewClient(cfg.Google.ClientID, cfg.Google.ClientSecret, cfg.Google.PublicURL+google.CallbackPath)
-		googleService = google.NewService(client, google.NewPGStore(pool), cipher)
+		googleClient = google.NewClient(cfg.Google.ClientID, cfg.Google.ClientSecret, cfg.Google.PublicURL+google.CallbackPath)
+		googleStore = google.NewPGStore(pool)
+		googleService = google.NewService(googleClient, googleStore, tokenCipher)
 		calendar = googleService
 	}
 	handlers := telegram.NewHandlers(
@@ -118,6 +124,16 @@ func run(logger *slog.Logger) error {
 	} else {
 		close(voiceDone)
 	}
+	pushDone := make(chan struct{})
+	if googleService != nil {
+		pusher := google.NewPusher(googleStore, googleClient, tokenCipher, tgBot, logger)
+		go func() {
+			defer close(pushDone)
+			pusher.Run(ctx)
+		}()
+	} else {
+		close(pushDone)
+	}
 
 	opsHandler.SetReady()
 	logger.Info("started", "http_addr", cfg.HTTPAddr)
@@ -135,6 +151,7 @@ func run(logger *slog.Logger) error {
 	<-botDone
 	<-schedDone
 	<-voiceDone
+	<-pushDone
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {

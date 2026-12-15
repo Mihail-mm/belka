@@ -196,3 +196,42 @@ func TestCalendarUntil(t *testing.T) {
 		t.Fatalf("pages = %v (more %v, then %v); want [overdue soon] [edge]", got, more, last)
 	}
 }
+
+func TestCalendarItemsAreMarkedForGooglePush(t *testing.T) {
+	pool := postgrestest.Open(t)
+	s := NewService(pool, &wakes{})
+	ctx := t.Context()
+	user := newUser(t, pool)
+	marked := func(itemID uuid.UUID) bool {
+		t.Helper()
+		var marked bool
+		if err := pool.QueryRow(ctx,
+			`SELECT google_push_at IS NOT NULL FROM items WHERE id = $1`, itemID,
+		).Scan(&marked); err != nil {
+			t.Fatal(err)
+		}
+		return marked
+	}
+
+	calendar := clarified(t, s, user, "dentist", Calendar{DueAt: time.Now().Add(time.Hour)})
+	if !marked(calendar) {
+		t.Fatal("a new calendar item is not marked for a push")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE items SET google_push_at = NULL WHERE id = $1`, calendar); err != nil {
+		t.Fatal(err) // as if the worker pushed it
+	}
+	if err := s.Complete(ctx, user, calendar); err != nil {
+		t.Fatal(err)
+	}
+	if !marked(calendar) {
+		t.Fatal("a completed calendar item is not marked for a push")
+	}
+
+	waiting := clarified(t, s, user, "report", Waiting{For: "Nino"})
+	if err := s.Complete(ctx, user, waiting); err != nil {
+		t.Fatal(err)
+	}
+	if marked(waiting) {
+		t.Fatal("a waiting-for item is marked for a push to Google")
+	}
+}

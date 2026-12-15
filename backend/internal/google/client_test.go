@@ -8,6 +8,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 // fakeGoogle serves the token, calendar and revoke endpoints the client uses.
@@ -18,6 +21,9 @@ type fakeGoogle struct {
 	calendarBody map[string]string // the last created calendar
 	deleted      string            // the last deleted calendar
 	revoked      string
+	events       map[string]map[string]any // event ID → the last body written
+	inserted     []string                  // event IDs created with POST
+	calendarGone bool                      // the user deleted the «Belka» calendar
 }
 
 func (f *fakeGoogle) client(t *testing.T) *Client {
@@ -31,7 +37,8 @@ func (f *fakeGoogle) client(t *testing.T) *Client {
 		switch r.Form.Get("grant_type") {
 		case "authorization_code":
 			if r.Form.Get("code") != "the-code" || r.Form.Get("client_secret") != "secret" {
-				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+				w.WriteHeader(http.StatusBadRequest) // JSON, as Google answers
+				_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -40,7 +47,8 @@ func (f *fakeGoogle) client(t *testing.T) *Client {
 			})
 		case "refresh_token":
 			if r.Form.Get("refresh_token") != "refresh-1" {
-				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+				w.WriteHeader(http.StatusBadRequest) // JSON, as Google answers
+				_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "access-2", "token_type": "Bearer", "expires_in": 3600})
@@ -63,6 +71,40 @@ func (f *fakeGoogle) client(t *testing.T) *Client {
 		}
 		f.deleted = r.PathValue("id")
 		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("PUT /calendar/v3/calendars/{cal}/events/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer access-2" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if _, ok := f.events[r.PathValue("id")]; f.calendarGone || !ok {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		f.events[r.PathValue("id")] = body
+		_ = json.NewEncoder(w).Encode(body)
+	})
+	mux.HandleFunc("POST /calendar/v3/calendars/{cal}/events", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer access-2" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if f.calendarGone {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		id, _ := body["id"].(string)
+		f.events[id] = body
+		f.inserted = append(f.inserted, id)
+		_ = json.NewEncoder(w).Encode(body)
 	})
 	mux.HandleFunc("POST /revoke", func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
@@ -147,5 +189,76 @@ func TestRevoke(t *testing.T) {
 				t.Fatalf("revoked %q", f.revoked)
 			}
 		})
+	}
+}
+
+func TestPutEvent(t *testing.T) {
+	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemID := uuid.MustParse("0193f1c2-7a4b-7c3d-9e8f-0a1b2c3d4e5f")
+	id := EventID(itemID)
+	if id != "0193f1c27a4b7c3d9e8f0a1b2c3d4e5f" {
+		t.Fatalf("EventID = %q", id)
+	}
+	f := &fakeGoogle{events: map[string]map[string]any{}}
+	c := f.client(t)
+	ctx := t.Context()
+
+	timed := Event{ID: id, Summary: "dentist", Start: time.Date(2026, 12, 20, 9, 30, 0, 0, tbilisi), Location: tbilisi}
+	if err := c.PutEvent(ctx, "refresh-1", "belka-cal", timed); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.inserted) != 1 || f.inserted[0] != id {
+		t.Fatalf("inserted = %v, want the new event created with its own ID", f.inserted)
+	}
+	got := f.events[id]
+	if got["summary"] != "dentist" ||
+		got["start"].(map[string]any)["dateTime"] != "2026-12-20T09:30:00+04:00" ||
+		got["end"].(map[string]any)["dateTime"] != "2026-12-20T10:00:00+04:00" ||
+		got["start"].(map[string]any)["timeZone"] != "Asia/Tbilisi" ||
+		got["reminders"].(map[string]any)["useDefault"] != false {
+		t.Fatalf("timed event = %v", got)
+	}
+
+	allDay := Event{ID: id, Summary: "✓ dentist", Start: time.Date(2026, 12, 20, 0, 0, 0, 0, tbilisi), AllDay: true, Location: tbilisi}
+	if err := c.PutEvent(ctx, "refresh-1", "belka-cal", allDay); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.inserted) != 1 {
+		t.Fatalf("inserted = %v: an existing event was created again", f.inserted)
+	}
+	got = f.events[id]
+	if got["summary"] != "✓ dentist" ||
+		got["start"].(map[string]any)["date"] != "2026-12-20" ||
+		got["end"].(map[string]any)["date"] != "2026-12-21" {
+		t.Fatalf("all-day event = %v", got)
+	}
+}
+
+func TestUpdateEventDoesNotCreate(t *testing.T) {
+	f := &fakeGoogle{events: map[string]map[string]any{}}
+	found, err := f.client(t).UpdateEvent(t.Context(), "refresh-1", "belka-cal",
+		Event{ID: "abcde", Summary: "✓ x", Start: time.Now(), Location: time.UTC})
+	if err != nil || found {
+		t.Fatalf("UpdateEvent of a missing event = %v, %v; want not found", found, err)
+	}
+	if len(f.events) != 0 {
+		t.Fatalf("events = %v: UpdateEvent created one", f.events)
+	}
+}
+
+func TestPutEventAccessLost(t *testing.T) {
+	e := Event{ID: "abcde", Summary: "x", Start: time.Now(), Location: time.UTC}
+
+	gone := &fakeGoogle{events: map[string]map[string]any{}, calendarGone: true}
+	if err := gone.client(t).PutEvent(t.Context(), "refresh-1", "belka-cal", e); !errors.Is(err, ErrAccessLost) {
+		t.Fatalf("deleted calendar: err = %v, want ErrAccessLost", err)
+	}
+
+	revoked := &fakeGoogle{events: map[string]map[string]any{}}
+	if err := revoked.client(t).PutEvent(t.Context(), "revoked-token", "belka-cal", e); !errors.Is(err, ErrAccessLost) {
+		t.Fatalf("revoked token: err = %v, want ErrAccessLost", err)
 	}
 }

@@ -66,7 +66,8 @@ type Store interface {
 	SaveAccount(ctx context.Context, userID uuid.UUID, sealedToken []byte, calendarID string) (saved bool, err error)
 	// Account returns the user's connected account, or ErrNotConnected.
 	Account(ctx context.Context, userID uuid.UUID) (Account, error)
-	DeleteAccount(ctx context.Context, userID, accountID uuid.UUID) error
+	// DeleteAccount forgets the connection accountID; deleted is false if it was already gone.
+	DeleteAccount(ctx context.Context, userID, accountID uuid.UUID) (deleted bool, err error)
 }
 
 // Service connects and disconnects users' Google accounts.
@@ -195,10 +196,12 @@ func (s *Service) Disconnect(ctx context.Context, userID, accountID uuid.UUID) (
 	}
 	refreshToken, err := s.cipher.Open(a.SealedToken)
 	if err != nil {
-		return true, s.store.DeleteAccount(ctx, userID, a.ID)
+		_, err := s.store.DeleteAccount(ctx, userID, a.ID)
+		return true, err
 	}
 	if err := s.api.Revoke(ctx, refreshToken); err != nil {
 		return false, fmt.Errorf("disconnect google: %w", err)
 	}
-	return false, s.store.DeleteAccount(ctx, userID, a.ID)
+	_, err = s.store.DeleteAccount(ctx, userID, a.ID)
+	return false, err
 }

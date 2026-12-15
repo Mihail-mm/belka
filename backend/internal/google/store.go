@@ -107,12 +107,97 @@ func (s *PGStore) Account(ctx context.Context, userID uuid.UUID) (Account, error
 	return a, nil
 }
 
-// DeleteAccount implements Store.
-func (s *PGStore) DeleteAccount(ctx context.Context, userID, accountID uuid.UUID) error {
-	if _, err := s.pool.Exec(ctx,
-		`DELETE FROM google_accounts WHERE user_id = $1 AND id = $2`, userID, accountID,
+// DeleteAccount implements Store. The user's calendar items lose their sync state:
+// a later connection has a new «Belka» calendar, and the open items go there.
+func (s *PGStore) DeleteAccount(ctx context.Context, userID, accountID uuid.UUID) (bool, error) {
+	var deleted bool
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM google_accounts WHERE user_id = $1 AND id = $2`, userID, accountID)
+		if err != nil {
+			return fmt.Errorf("delete google account: %w", err)
+		}
+		deleted = tag.RowsAffected() == 1
+		if !deleted {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE items
+			SET google_push_attempts = 0,
+			    google_push_at = CASE WHEN completed_at IS NULL THEN now() END
+			WHERE user_id = $1 AND list = 'calendar'`, userID,
+		); err != nil {
+			return fmt.Errorf("reset google sync of items: %w", err)
+		}
+		return nil
+	})
+	return deleted, err
+}
+
+// ClaimPush implements PushQueue: the item due earliest, leased for pushLease so a
+// crashed push is retried.
+func (s *PGStore) ClaimPush(ctx context.Context) (PushJob, error) {
+	var (
+		j          PushJob
+		telegramID string
+		locale     string
+	)
+	err := s.pool.QueryRow(ctx, `
+		UPDATE items i SET google_push_at = now() + make_interval(secs => $1)
+		FROM google_accounts a, users u, user_identities ui
+		WHERE i.id = (
+		        SELECT i.id FROM items i JOIN google_accounts a ON a.user_id = i.user_id
+		        WHERE i.google_push_at <= now() AND i.list = 'calendar'
+		        ORDER BY i.google_push_at LIMIT 1
+		        FOR UPDATE OF i SKIP LOCKED)
+		  AND a.user_id = i.user_id AND u.id = i.user_id
+		  AND ui.user_id = i.user_id AND ui.provider = 'telegram'
+		RETURNING i.id, i.user_id, ui.external_id, u.locale, u.timezone,
+		          i.content, i.due_at, i.due_all_day, i.completed_at IS NOT NULL,
+		          i.google_push_attempts, i.updated_at, a.id, a.calendar_id, a.refresh_token`,
+		pushLease.Seconds(),
+	).Scan(&j.ItemID, &j.UserID, &telegramID, &locale, &j.Timezone,
+		&j.Content, &j.DueAt, &j.AllDay, &j.Completed,
+		&j.Attempts, &j.Version, &j.AccountID, &j.CalendarID, &j.SealedToken)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PushJob{}, ErrNoPushJob
+	}
+	if err != nil {
+		return PushJob{}, fmt.Errorf("claim google push: %w", err)
+	}
+	j.TelegramID, err = strconv.ParseInt(telegramID, 10, 64)
+	if err != nil {
+		return PushJob{}, fmt.Errorf("telegram id %q: %w", telegramID, err)
+	}
+	j.Locale = i18n.Locale(locale)
+	return j, nil
+}
+
+// stillConnected limits FinishPush and RetryPush to a job whose connection still
+// exists. A push that ends after a disconnect must not overwrite the reset done by
+// DeleteAccount: the item has to go to the next connection's calendar. Both take
+// the item's row lock, so the reset always comes last.
+const stillConnected = ` AND EXISTS (SELECT 1 FROM google_accounts a WHERE a.user_id = items.user_id AND a.id = $2)`
+
+// FinishPush implements PushQueue. An item changed during the push is due again.
+func (s *PGStore) FinishPush(ctx context.Context, j PushJob) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE items
+		SET google_push_at = CASE WHEN updated_at = $3 THEN NULL ELSE now() END,
+		    google_push_attempts = 0
+		WHERE id = $1`+stillConnected, j.ItemID, j.AccountID, j.Version)
+	if err != nil {
+		return fmt.Errorf("finish google push: %w", err)
+	}
+	return nil
+}
+
+// RetryPush implements PushQueue.
+func (s *PGStore) RetryPush(ctx context.Context, j PushJob, retryAt time.Time) error {
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE items SET google_push_at = $3, google_push_attempts = google_push_attempts + 1
+		WHERE id = $1`+stillConnected, j.ItemID, j.AccountID, retryAt,
 	); err != nil {
-		return fmt.Errorf("delete google account: %w", err)
+		return fmt.Errorf("retry google push: %w", err)
 	}
 	return nil
 }

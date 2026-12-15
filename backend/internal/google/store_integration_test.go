@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
 	"github.com/Mihail-mm/belka/backend/internal/postgres/postgrestest"
@@ -85,16 +86,172 @@ func TestPGStore(t *testing.T) {
 		t.Fatalf("Account = %+v, %v; want the first one with an ID", a, err)
 	}
 
-	if err := s.DeleteAccount(ctx, u.ID, uuid.New()); err != nil { // another connection's ID
+	if _, err := s.DeleteAccount(ctx, u.ID, uuid.New()); err != nil { // another connection's ID
 		t.Fatal(err)
 	}
 	if _, err := s.Account(ctx, u.ID); err != nil {
 		t.Fatalf("DeleteAccount with a foreign ID deleted the account: %v", err)
 	}
-	if err := s.DeleteAccount(ctx, u.ID, a.ID); err != nil {
+	if _, err := s.DeleteAccount(ctx, u.ID, a.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Account(ctx, u.ID); !errors.Is(err, ErrNotConnected) {
 		t.Fatalf("Account after DeleteAccount err = %v, want ErrNotConnected", err)
+	}
+}
+
+func TestPGStorePushQueue(t *testing.T) {
+	pool := postgrestest.Open(t)
+	ctx := t.Context()
+	telegramID := rand.Int64()
+	u, err := identity.NewService(pool, noWake{}).RegisterTelegram(ctx, telegramID, i18n.EN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, u.ID) })
+	g := gtd.NewService(pool, noWake{})
+	s := NewPGStore(pool)
+	due := time.Now().Add(24 * time.Hour).Truncate(time.Second)
+
+	itemID, err := g.CaptureText(ctx, u.ID, "dentist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Clarify(ctx, u.ID, itemID, gtd.Calendar{DueAt: due}); err != nil {
+		t.Fatal(err)
+	}
+	claimOurs := func() (PushJob, error) {
+		t.Helper()
+		j, err := s.ClaimPush(ctx)
+		if err == nil && j.ItemID != itemID {
+			t.Fatalf("claimed item %s of another test", j.ItemID)
+		}
+		return j, err
+	}
+	pushState := func() (pushDue bool, attempts int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `
+			SELECT coalesce(google_push_at <= now(), false), google_push_attempts
+			FROM items WHERE id = $1`, itemID,
+		).Scan(&pushDue, &attempts); err != nil {
+			t.Fatal(err)
+		}
+		return pushDue, attempts
+	}
+
+	if _, err := claimOurs(); !errors.Is(err, ErrNoPushJob) {
+		t.Fatalf("claim without a connection err = %v, want ErrNoPushJob", err)
+	}
+	if saved, err := s.SaveAccount(ctx, u.ID, []byte("sealed"), "belka-cal"); err != nil || !saved {
+		t.Fatalf("SaveAccount = %v, %v", saved, err)
+	}
+	a, err := s.Account(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	j, err := claimOurs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.UserID != u.ID || j.TelegramID != telegramID || j.Locale != i18n.EN || j.Content != "dentist" ||
+		!j.DueAt.Equal(due) || j.AllDay || j.Completed || j.AccountID != a.ID ||
+		j.CalendarID != "belka-cal" || string(j.SealedToken) != "sealed" || j.Timezone != u.Timezone {
+		t.Fatalf("job = %+v", j)
+	}
+	if _, err := claimOurs(); !errors.Is(err, ErrNoPushJob) {
+		t.Fatalf("claim of a leased item err = %v, want ErrNoPushJob", err)
+	}
+
+	if err := s.RetryPush(ctx, j, time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if pushDue, attempts := pushState(); !pushDue || attempts != 1 {
+		t.Fatalf("after RetryPush: due %v, attempts %d", pushDue, attempts)
+	}
+	if j, err = claimOurs(); err != nil || j.Attempts != 1 {
+		t.Fatalf("claim after a retry = %+v, %v", j, err)
+	}
+	if err := s.FinishPush(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	if pushDue, attempts := pushState(); pushDue || attempts != 0 {
+		t.Fatalf("after FinishPush: due %v, attempts %d", pushDue, attempts)
+	}
+
+	// Completed while its push runs: the push ends, and the item is due again.
+	if _, err := pool.Exec(ctx, `UPDATE items SET google_push_at = now() WHERE id = $1`, itemID); err != nil {
+		t.Fatal(err)
+	}
+	if j, err = claimOurs(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Complete(ctx, u.ID, itemID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishPush(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	if j, err = claimOurs(); err != nil || !j.Completed {
+		t.Fatalf("claim of the completed item = %+v, %v; want completed", j, err)
+	}
+
+	// Disconnecting while the push runs: the push's end must not undo the reset.
+	if deleted, err := s.DeleteAccount(ctx, u.ID, a.ID); err != nil || !deleted {
+		t.Fatalf("DeleteAccount = %v, %v", deleted, err)
+	}
+	if err := s.FinishPush(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RetryPush(ctx, j, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var pushNull bool
+	var attempts int
+	if err := pool.QueryRow(ctx,
+		`SELECT google_push_at IS NULL, google_push_attempts FROM items WHERE id = $1`, itemID,
+	).Scan(&pushNull, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if !pushNull || attempts != 0 { // a completed item is not pushed to the next connection
+		t.Fatalf("after DeleteAccount and the old push's end: push_at NULL %v, attempts %d", pushNull, attempts)
+	}
+
+	// An open item of a lost connection goes to the next one.
+	openID, err := g.CaptureText(ctx, u.ID, "call the bank")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Clarify(ctx, u.ID, openID, gtd.Calendar{DueAt: due}); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := s.SaveAccount(ctx, u.ID, []byte("sealed"), "belka-cal"); err != nil || !saved {
+		t.Fatalf("SaveAccount = %v, %v", saved, err)
+	}
+	a, err = s.Account(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := s.ClaimPush(ctx)
+	if err != nil || stale.ItemID != openID {
+		t.Fatalf("claim of the open item = %+v, %v", stale, err)
+	}
+	if _, err := s.DeleteAccount(ctx, u.ID, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishPush(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	var openDue bool
+	if err := pool.QueryRow(ctx,
+		`SELECT coalesce(google_push_at <= now(), false) FROM items WHERE id = $1`, openID,
+	).Scan(&openDue); err != nil {
+		t.Fatal(err)
+	}
+	if !openDue {
+		t.Fatal("an open item pushed to a disconnected calendar is not due for the next connection")
+	}
+	if deleted, err := s.DeleteAccount(ctx, u.ID, a.ID); err != nil || deleted {
+		t.Fatalf("second DeleteAccount = %v, %v; want not deleted", deleted, err)
 	}
 }

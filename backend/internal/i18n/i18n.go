@@ -186,6 +186,7 @@ const (
 	GoogleConnected        Key = "google_connected"
 	GoogleDisconnected     Key = "google_disconnected"
 	GoogleRevokeManually   Key = "google_revoke_manually"
+	GoogleLost             Key = "google_lost"
 
 	// Command menu; list commands use the Dest* names.
 	CmdInbox  Key = "cmd_inbox"
@@ -347,6 +348,7 @@ var catalog = map[Locale]map[Key]string{
 		GoogleDisconnectButton: "Отключить",
 		GoogleConnected:        "✓ Google Calendar подключён: в нём появился календарь «Belka».",
 		GoogleDisconnected:     "✓ Google Calendar отключён. Календарь «Belka» остался в Google — удалите его там, если он не нужен.",
+		GoogleLost:             "⚠ Google Calendar отключён: Belka больше не может писать в календарь «Belka» — доступ отозван или календарь удалён. Записи «Календаря» остались в Belka. Чтобы подключить снова, откройте /settings.",
 		GoogleRevokeManually:   "⚠ Отозвать доступ Belka автоматически не получилось: сохранённый ключ доступа больше не читается. Удалите Belka вручную на https://myaccount.google.com/connections — после этого можно подключиться заново.",
 
 		AskTime:             "Напишите время в формате ЧЧ:ММ, например 21:30.",
@@ -517,6 +519,7 @@ var catalog = map[Locale]map[Key]string{
 		GoogleDisconnectButton: "Disconnect",
 		GoogleConnected:        "✓ Google Calendar connected: it now has a «Belka» calendar.",
 		GoogleDisconnected:     "✓ Google Calendar disconnected. The «Belka» calendar stays in Google — delete it there if you don't need it.",
+		GoogleLost:             "⚠ Google Calendar is disconnected: Belka can no longer write to the «Belka» calendar — the access was revoked or the calendar deleted. Your Calendar items stay in Belka. To connect again, open /settings.",
 		GoogleRevokeManually:   "⚠ I couldn't revoke Belka's access automatically: the stored access key can no longer be read. Remove Belka at https://myaccount.google.com/connections — then you can connect again.",
 
 		AskTime:             "Type the time as HH:MM, for example 21:30.",
