@@ -1,12 +1,15 @@
 package telegram
 
 import (
+	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/Mihail-mm/belka/backend/internal/google"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/rituals"
 )
@@ -176,4 +179,131 @@ func TestTypeRitualTime(t *testing.T) {
 			t.Fatalf("%s: dialog was not cleared", c.button)
 		}
 	}
+}
+
+// fakeGoogle connects whoever asks for a link; the test connects users itself, like the OAuth callback would.
+type fakeGoogle struct {
+	connections    map[uuid.UUID]uuid.UUID // user ID → connection ID
+	disconnected   []uuid.UUID             // connection IDs
+	revokeManually bool
+}
+
+func newFakeGoogle() *fakeGoogle { return &fakeGoogle{connections: map[uuid.UUID]uuid.UUID{}} }
+
+func (f *fakeGoogle) connect(userID uuid.UUID) { f.connections[userID] = uuid.New() }
+
+func (f *fakeGoogle) ConnectURL(_ context.Context, userID uuid.UUID) (string, error) {
+	return "https://example.com/connect?user=" + userID.String(), nil
+}
+
+func (f *fakeGoogle) Connection(_ context.Context, userID uuid.UUID) (uuid.UUID, bool, error) {
+	id, ok := f.connections[userID]
+	return id, ok, nil
+}
+
+func (f *fakeGoogle) Disconnect(_ context.Context, userID, accountID uuid.UUID) (bool, error) {
+	if id, ok := f.connections[userID]; !ok || id != accountID {
+		return false, google.ErrNotConnected
+	}
+	delete(f.connections, userID)
+	f.disconnected = append(f.disconnected, accountID)
+	return f.revokeManually, nil
+}
+
+func TestSettingsWithoutGoogle(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	r := last(x.settingsCmd())
+	if strings.Contains(r.Text, "Google") {
+		t.Fatalf("Google Calendar is off, but the settings mention it: %q", r.Text)
+	}
+	for _, row := range r.Keyboard {
+		for _, b := range row {
+			if b.Text == i18n.T(i18n.EN, i18n.GoogleButton) {
+				t.Fatal("Google Calendar is off, but the settings offer it")
+			}
+		}
+	}
+}
+
+func TestConnectGoogle(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	g := newFakeGoogle()
+	x.h.google = g
+
+	settings := last(x.settingsCmd())
+	wantText(t, settings, "Google Calendar: not connected")
+	screen := *x.press(settings, i18n.T(i18n.EN, i18n.GoogleButton)).Replace
+	wantText(t, screen, i18n.T(i18n.EN, i18n.GoogleConnectHint))
+	link := screen.Keyboard[0][0]
+	if link.Text != i18n.T(i18n.EN, i18n.GoogleConnectButton) || link.URL != "https://example.com/connect?user="+u.ID.String() || link.Data != "" {
+		t.Fatalf("connect button = %+v, want a link button", link)
+	}
+
+	g.connect(u.ID)
+	wantText(t, last(x.settingsCmd()), "Google Calendar: connected")
+}
+
+func TestDisconnectGoogle(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	g := newFakeGoogle()
+	g.connect(u.ID)
+	connection := g.connections[u.ID]
+	x.h.google = g
+
+	screen := *x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.GoogleButton)).Replace
+	wantText(t, screen, i18n.T(i18n.EN, i18n.GoogleConnectedHint))
+	r := *x.press(screen, i18n.T(i18n.EN, i18n.GoogleDisconnectButton)).Replace
+
+	if len(g.disconnected) != 1 || g.disconnected[0] != connection {
+		t.Fatalf("disconnected = %v, want [%s]", g.disconnected, connection)
+	}
+	wantText(t, r, i18n.T(i18n.EN, i18n.GoogleDisconnected))
+	wantText(t, r, "Google Calendar: not connected")
+	if strings.Contains(r.Text, i18n.T(i18n.EN, i18n.GoogleRevokeManually)) {
+		t.Fatal("asks to revoke by hand although Belka revoked the access")
+	}
+}
+
+func TestOldDisconnectButtonKeepsNewConnection(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	g := newFakeGoogle()
+	g.connect(u.ID)
+	x.h.google = g
+
+	// Two settings messages show the same connection; the first one disconnects it.
+	first := *x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.GoogleButton)).Replace
+	second := *x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.GoogleButton)).Replace
+	x.press(first, i18n.T(i18n.EN, i18n.GoogleDisconnectButton))
+	g.connect(u.ID)
+	current := g.connections[u.ID]
+
+	r := *x.press(second, i18n.T(i18n.EN, i18n.GoogleDisconnectButton)).Replace
+
+	if g.connections[u.ID] != current {
+		t.Fatal("an old button disconnected the new connection")
+	}
+	wantText(t, r, "Google Calendar: connected")
+	if strings.Contains(r.Text, i18n.T(i18n.EN, i18n.GoogleDisconnected)) {
+		t.Fatalf("an old button reports a disconnect: %q", r.Text)
+	}
+}
+
+func TestDisconnectGoogleWithUnreadableToken(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	g := newFakeGoogle()
+	g.connect(u.ID)
+	g.revokeManually = true
+	x.h.google = g
+
+	screen := *x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.GoogleButton)).Replace
+	r := *x.press(screen, i18n.T(i18n.EN, i18n.GoogleDisconnectButton)).Replace
+
+	wantText(t, r, i18n.T(i18n.EN, i18n.GoogleRevokeManually))
+	wantText(t, r, "Google Calendar: not connected") // and the link to connect again is offered
+	wantText(t, *x.press(r, i18n.T(i18n.EN, i18n.GoogleButton)).Replace, i18n.T(i18n.EN, i18n.GoogleConnectHint))
 }

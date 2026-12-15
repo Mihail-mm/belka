@@ -8,6 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/Mihail-mm/belka/backend/internal/google"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
 	"github.com/Mihail-mm/belka/backend/internal/rituals"
@@ -23,6 +26,7 @@ import (
 //	"set:dl"          daily inbox processing: "set:dl:<HH:MM>" sets the time (and turns it on),
 //	                  "set:dl:on", "set:dl:off"; "set:dlx" asks to type the time (reply)
 //	"set:wk"          weekly review: the same verbs as "dl", and "set:wd:<0-6>" sets the day (Sunday = 0)
+//	"set:gc"          Google Calendar: a link to connect it, or "set:gc:off:<connection ID>" to disconnect
 const settingsPrefix = "set:"
 
 // popularTimezones are offered as buttons; any other IANA name can be typed.
@@ -111,15 +115,28 @@ func (h *Handlers) settingsView(ctx context.Context, u identity.User, notice str
 		fmt.Sprintf(i18n.T(u.Locale, i18n.SettingsTimezone), u.Timezone, h.now().In(loc).Format("15:04")) + "\n" +
 		dailyRitual.describe(u.Locale, sched) + "\n" +
 		weeklyRitual.describe(u.Locale, sched)
-	if notice != "" {
-		text = notice + "\n\n" + text
-	}
-	return Reply{Text: text, Keyboard: [][]Button{
+	rows := [][]Button{
 		{{Text: i18n.T(u.Locale, i18n.LanguageButton), Data: settingsPrefix + "lang"}},
 		{{Text: i18n.T(u.Locale, i18n.TimezoneButton), Data: settingsPrefix + "tz"}},
 		{{Text: i18n.T(u.Locale, i18n.DailyButton), Data: settingsPrefix + dailyRitual.verb}},
 		{{Text: i18n.T(u.Locale, i18n.WeeklyButton), Data: settingsPrefix + weeklyRitual.verb}},
-	}}, nil
+	}
+	if h.google != nil {
+		_, connected, err := h.google.Connection(ctx, u.ID)
+		if err != nil {
+			return Reply{}, err
+		}
+		state := i18n.T(u.Locale, i18n.GoogleOff)
+		if connected {
+			state = i18n.T(u.Locale, i18n.GoogleOn)
+		}
+		text += "\n" + fmt.Sprintf(i18n.T(u.Locale, i18n.SettingsGoogle), state)
+		rows = append(rows, []Button{{Text: i18n.T(u.Locale, i18n.GoogleButton), Data: settingsPrefix + "gc"}})
+	}
+	if notice != "" {
+		text = notice + "\n\n" + text
+	}
+	return Reply{Text: text, Keyboard: rows}, nil
 }
 
 // changeSettings handles the buttons of /settings.
@@ -172,6 +189,8 @@ func (h *Handlers) changeSettings(ctx context.Context, u identity.User, data str
 		return h.changeRitual(ctx, u, dailyRitual, arg)
 	case verb == weeklyRitual.verb:
 		return h.changeRitual(ctx, u, weeklyRitual, arg)
+	case verb == "gc" && h.google != nil:
+		return h.changeGoogle(ctx, u, arg, back)
 	case verb == "wd":
 		day, err := strconv.Atoi(arg)
 		if err != nil || day < 0 || day > 6 {
@@ -192,6 +211,58 @@ func (h *Handlers) changeSettings(ctx context.Context, u identity.User, data str
 	default:
 		return Response{}, fmt.Errorf("unknown settings callback %q", data)
 	}
+}
+
+// changeGoogle shows the Google Calendar screen (arg == "") or disconnects the
+// connection the screen was shown for (arg == "off:<connection ID>").
+func (h *Handlers) changeGoogle(ctx context.Context, u identity.User, arg string, back []Button) (Response, error) {
+	if arg != "" {
+		return h.disconnectGoogle(ctx, u, arg)
+	}
+	accountID, connected, err := h.google.Connection(ctx, u.ID)
+	if err != nil {
+		return Response{}, err
+	}
+	if connected {
+		r := Reply{Text: i18n.T(u.Locale, i18n.GoogleConnectedHint), Keyboard: [][]Button{
+			{{Text: i18n.T(u.Locale, i18n.GoogleDisconnectButton), Data: settingsPrefix + "gc:off:" + accountID.String()}},
+			back,
+		}}
+		return Response{Replace: &r}, nil
+	}
+	url, err := h.google.ConnectURL(ctx, u.ID)
+	if err != nil {
+		return Response{}, err
+	}
+	r := Reply{Text: i18n.T(u.Locale, i18n.GoogleConnectHint), Keyboard: [][]Button{
+		{{Text: i18n.T(u.Locale, i18n.GoogleConnectButton), URL: url}},
+		back,
+	}}
+	return Response{Replace: &r}, nil
+}
+
+func (h *Handlers) disconnectGoogle(ctx context.Context, u identity.User, arg string) (Response, error) {
+	idText, ok := strings.CutPrefix(arg, "off:")
+	if !ok {
+		return Response{}, fmt.Errorf("unknown google settings arg %q", arg)
+	}
+	accountID, err := uuid.Parse(idText)
+	if err != nil {
+		return Response{}, fmt.Errorf("google connection id %q: %w", idText, err)
+	}
+	revokeManually, err := h.google.Disconnect(ctx, u.ID, accountID)
+	if errors.Is(err, google.ErrNotConnected) {
+		// A stale button: that connection is gone. Show what is connected now.
+		return h.replaceSettingsView(ctx, u, "")
+	}
+	if err != nil {
+		return Response{}, err
+	}
+	notice := i18n.T(u.Locale, i18n.GoogleDisconnected)
+	if revokeManually {
+		notice += "\n\n" + i18n.T(u.Locale, i18n.GoogleRevokeManually)
+	}
+	return h.replaceSettingsView(ctx, u, notice)
 }
 
 // changeRitual shows a ritual's screen (arg == ""), turns it on or off, or sets its time.

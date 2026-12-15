@@ -438,7 +438,7 @@ func newHarness(t *testing.T) *harness {
 	g := newFakeGTD()
 	d := &fakeDialogs{m: map[uuid.UUID]Dialog{}}
 	st := &fakeSettings{ids: ids, schedule: map[uuid.UUID]rituals.Schedule{}}
-	h := NewHandlers(ids, g, st, d, true)
+	h := NewHandlers(ids, g, st, d, true, nil)
 	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
 	if err != nil {
 		t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 	_ "time/tzdata" // user timezones must resolve on any host (Windows, minimal images)
 
 	"github.com/Mihail-mm/belka/backend/internal/config"
+	"github.com/Mihail-mm/belka/backend/internal/google"
 	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
 	"github.com/Mihail-mm/belka/backend/internal/ops"
@@ -58,12 +59,26 @@ func run(logger *slog.Logger) error {
 	if !voiceEnabled {
 		logger.Warn("voice capture is off: BELKA_OPENAI_API_KEY is not set")
 	}
+	var googleService *google.Service
+	var calendar telegram.Google // stays a nil interface when Google Calendar is off
+	if cfg.Google == nil {
+		logger.Warn("Google Calendar is off: BELKA_GOOGLE_CLIENT_ID is not set")
+	} else {
+		cipher, err := google.NewCipher(cfg.Google.TokenKey)
+		if err != nil {
+			return fmt.Errorf("BELKA_TOKEN_KEY: %w", err)
+		}
+		client := google.NewClient(cfg.Google.ClientID, cfg.Google.ClientSecret, cfg.Google.PublicURL+google.CallbackPath)
+		googleService = google.NewService(client, google.NewPGStore(pool), cipher)
+		calendar = googleService
+	}
 	handlers := telegram.NewHandlers(
 		identity.NewService(pool, sched),
 		gtdService,
 		settings.NewService(pool, sched),
 		telegram.NewPGDialogs(pool),
 		voiceEnabled,
+		calendar,
 	)
 	tgBot, err := telegram.NewBot(ctx, cfg.TelegramToken, handlers, logger)
 	if err != nil {
@@ -71,6 +86,9 @@ func run(logger *slog.Logger) error {
 	}
 
 	opsHandler := ops.NewHandler()
+	if googleService != nil {
+		opsHandler.Handle("GET "+google.CallbackPath, google.NewCallbackHandler(googleService, tgBot, logger))
+	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           opsHandler,
