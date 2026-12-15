@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 )
 
@@ -24,6 +25,29 @@ var scopes = []string{
 
 // ErrScopesMissing is returned when the user unticked a permission on Google's consent screen.
 var ErrScopesMissing = errors.New("not all calendar permissions were granted")
+
+// ErrAccessLost means Belka can no longer write to the user's calendar, because the user
+// revoked its access in their Google Account or deleted the «Belka» calendar.
+var ErrAccessLost = errors.New("google calendar access lost")
+
+// timedEventLength is how long an event with a time lasts in Google: a calendar item
+// has only a start.
+const timedEventLength = 30 * time.Minute
+
+// Event is a Belka calendar item as a Google event.
+type Event struct {
+	ID       string // see EventID
+	Summary  string
+	Start    time.Time
+	AllDay   bool           // Start's date in Location is the day
+	Location *time.Location // the user's timezone
+}
+
+// EventID is the Google event ID of a Belka item: its UUID without dashes, which fits
+// Google's base32hex alphabet. It is fixed, so pushing an item twice cannot duplicate it.
+func EventID(itemID uuid.UUID) string {
+	return strings.ReplaceAll(itemID.String(), "-", "")
+}
 
 // Client talks to Google's OAuth and Calendar APIs.
 type Client struct {
@@ -123,6 +147,77 @@ func (c *Client) DeleteCalendar(ctx context.Context, refreshToken, calendarID st
 		return fmt.Errorf("delete calendar: %s: %s", resp.Status, readSnippet(resp.Body))
 	}
 	return nil
+}
+
+// PutEvent writes the event to the calendar: it replaces the event with e.ID, or
+// creates it. Returns ErrAccessLost if the token was revoked or the calendar is gone.
+func (c *Client) PutEvent(ctx context.Context, refreshToken, calendarID string, e Event) error {
+	body, err := json.Marshal(eventBody(e))
+	if err != nil {
+		return err
+	}
+	events := c.apiBase + "/calendars/" + url.PathEscape(calendarID) + "/events"
+	status, err := c.send(ctx, refreshToken, http.MethodPut, events+"/"+url.PathEscape(e.ID), body)
+	if err != nil || status != http.StatusNotFound {
+		return err
+	}
+	status, err = c.send(ctx, refreshToken, http.MethodPost, events, body)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusNotFound {
+		return fmt.Errorf("calendar %s: %w", calendarID, ErrAccessLost)
+	}
+	return nil
+}
+
+// send makes an authorized JSON request and returns 2xx or 404 as a status; anything
+// else is an error. A refresh token Google refuses gives ErrAccessLost.
+func (c *Client) send(ctx context.Context, refreshToken, method, url string, body []byte) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.authorized(ctx, refreshToken).Do(req)
+	var refused *oauth2.RetrieveError
+	if errors.As(err, &refused) && refused.ErrorCode == "invalid_grant" {
+		return 0, fmt.Errorf("%s %s: %w", method, req.URL.Path, ErrAccessLost)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("%s %s: %w", method, req.URL.Path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotFound {
+		return resp.StatusCode, nil
+	}
+	return 0, fmt.Errorf("%s %s: %s: %s", method, req.URL.Path, resp.Status, readSnippet(resp.Body))
+}
+
+type eventTime struct {
+	Date     string `json:"date,omitempty"`
+	DateTime string `json:"dateTime,omitempty"`
+	TimeZone string `json:"timeZone,omitempty"`
+}
+
+// eventBody is the JSON of e. Google's own reminders are off: Belka reminds about the item.
+func eventBody(e Event) map[string]any {
+	var start, end eventTime
+	if e.AllDay {
+		day := e.Start.In(e.Location)
+		start = eventTime{Date: day.Format(time.DateOnly)}
+		end = eventTime{Date: day.AddDate(0, 0, 1).Format(time.DateOnly)}
+	} else {
+		start = eventTime{DateTime: e.Start.Format(time.RFC3339), TimeZone: e.Location.String()}
+		end = eventTime{DateTime: e.Start.Add(timedEventLength).Format(time.RFC3339), TimeZone: e.Location.String()}
+	}
+	return map[string]any{
+		"id":        e.ID,
+		"summary":   e.Summary,
+		"start":     start,
+		"end":       end,
+		"reminders": map[string]any{"useDefault": false},
+	}
 }
 
 // Revoke revokes the refresh token and the access granted with it. A token that is

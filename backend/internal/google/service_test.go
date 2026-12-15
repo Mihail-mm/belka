@@ -129,11 +129,13 @@ func (s *fakeStore) Account(_ context.Context, userID uuid.UUID) (Account, error
 	return a, nil
 }
 
-func (s *fakeStore) DeleteAccount(_ context.Context, userID, accountID uuid.UUID) error {
-	if s.accounts[userID].ID == accountID {
-		delete(s.accounts, userID)
+func (s *fakeStore) DeleteAccount(_ context.Context, userID, accountID uuid.UUID) (bool, error) {
+	a, ok := s.accounts[userID]
+	if !ok || a.ID != accountID {
+		return false, nil
 	}
-	return nil
+	delete(s.accounts, userID)
+	return true, nil
 }
 
 // connect connects owner through a fresh link and returns the connection ID.

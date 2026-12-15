@@ -258,6 +258,13 @@ account. Repeat steps 1–3 for each environment.
 7. In the bot: `/settings` → «📅 Google Calendar» → Connect. After signing in, the
    page says the calendar is connected, the bot confirms in the chat, and a «Belka»
    calendar appears in Google Calendar.
+8. Clarify an Inbox item into the Calendar: within seconds it appears in the «Belka»
+   calendar (a timed item as a 30-minute event, without Google's own reminders —
+   Belka reminds about it). Completing it renames the event to «✓ …». Items that
+   were in the Calendar before connecting are copied too. Failed pushes are retried
+   for as long as needed (`google push` in the log). If the user revokes access or
+   deletes the «Belka» calendar, Belka forgets the connection and tells them in the
+   chat.
 
 ## Voice capture
 
