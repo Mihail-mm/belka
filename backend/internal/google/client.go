@@ -152,16 +152,15 @@ func (c *Client) DeleteCalendar(ctx context.Context, refreshToken, calendarID st
 // PutEvent writes the event to the calendar: it replaces the event with e.ID, or
 // creates it. Returns ErrAccessLost if the token was revoked or the calendar is gone.
 func (c *Client) PutEvent(ctx context.Context, refreshToken, calendarID string, e Event) error {
+	found, err := c.UpdateEvent(ctx, refreshToken, calendarID, e)
+	if err != nil || found {
+		return err
+	}
 	body, err := json.Marshal(eventBody(e))
 	if err != nil {
 		return err
 	}
-	events := c.apiBase + "/calendars/" + url.PathEscape(calendarID) + "/events"
-	status, err := c.send(ctx, refreshToken, http.MethodPut, events+"/"+url.PathEscape(e.ID), body)
-	if err != nil || status != http.StatusNotFound {
-		return err
-	}
-	status, err = c.send(ctx, refreshToken, http.MethodPost, events, body)
+	status, err := c.send(ctx, refreshToken, http.MethodPost, c.eventsURL(calendarID), body)
 	if err != nil {
 		return err
 	}
@@ -169,6 +168,23 @@ func (c *Client) PutEvent(ctx context.Context, refreshToken, calendarID string, 
 		return fmt.Errorf("calendar %s: %w", calendarID, ErrAccessLost)
 	}
 	return nil
+}
+
+// UpdateEvent replaces the event with e.ID; found is false if there is no such event.
+func (c *Client) UpdateEvent(ctx context.Context, refreshToken, calendarID string, e Event) (bool, error) {
+	body, err := json.Marshal(eventBody(e))
+	if err != nil {
+		return false, err
+	}
+	status, err := c.send(ctx, refreshToken, http.MethodPut, c.eventsURL(calendarID)+"/"+url.PathEscape(e.ID), body)
+	if err != nil {
+		return false, err
+	}
+	return status != http.StatusNotFound, nil
+}
+
+func (c *Client) eventsURL(calendarID string) string {
+	return c.apiBase + "/calendars/" + url.PathEscape(calendarID) + "/events"
 }
 
 // send makes an authorized JSON request and returns 2xx or 404 as a status; anything

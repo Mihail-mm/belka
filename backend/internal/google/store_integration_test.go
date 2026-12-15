@@ -128,15 +128,15 @@ func TestPGStorePushQueue(t *testing.T) {
 		}
 		return j, err
 	}
-	pushState := func() (pushDue bool, attempts int, synced bool) {
+	pushState := func() (pushDue bool, attempts int) {
 		t.Helper()
 		if err := pool.QueryRow(ctx, `
-			SELECT google_push_at <= now(), google_push_attempts, google_synced_at IS NOT NULL
+			SELECT coalesce(google_push_at <= now(), false), google_push_attempts
 			FROM items WHERE id = $1`, itemID,
-		).Scan(&pushDue, &attempts, &synced); err != nil {
+		).Scan(&pushDue, &attempts); err != nil {
 			t.Fatal(err)
 		}
-		return pushDue, attempts, synced
+		return pushDue, attempts
 	}
 
 	if _, err := claimOurs(); !errors.Is(err, ErrNoPushJob) {
@@ -155,7 +155,7 @@ func TestPGStorePushQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	if j.UserID != u.ID || j.TelegramID != telegramID || j.Locale != i18n.EN || j.Content != "dentist" ||
-		!j.DueAt.Equal(due) || j.AllDay || j.Completed || j.Synced || j.AccountID != a.ID ||
+		!j.DueAt.Equal(due) || j.AllDay || j.Completed || j.AccountID != a.ID ||
 		j.CalendarID != "belka-cal" || string(j.SealedToken) != "sealed" || j.Timezone != u.Timezone {
 		t.Fatalf("job = %+v", j)
 	}
@@ -163,20 +163,20 @@ func TestPGStorePushQueue(t *testing.T) {
 		t.Fatalf("claim of a leased item err = %v, want ErrNoPushJob", err)
 	}
 
-	if err := s.RetryPush(ctx, itemID, time.Now().Add(-time.Second)); err != nil {
+	if err := s.RetryPush(ctx, j, time.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if pushDue, attempts, _ := pushState(); !pushDue || attempts != 1 {
+	if pushDue, attempts := pushState(); !pushDue || attempts != 1 {
 		t.Fatalf("after RetryPush: due %v, attempts %d", pushDue, attempts)
 	}
 	if j, err = claimOurs(); err != nil || j.Attempts != 1 {
 		t.Fatalf("claim after a retry = %+v, %v", j, err)
 	}
-	if err := s.FinishPush(ctx, j, true); err != nil {
+	if err := s.FinishPush(ctx, j); err != nil {
 		t.Fatal(err)
 	}
-	if pushDue, attempts, synced := pushState(); pushDue || attempts != 0 || !synced {
-		t.Fatalf("after FinishPush: due %v, attempts %d, synced %v", pushDue, attempts, synced)
+	if pushDue, attempts := pushState(); pushDue || attempts != 0 {
+		t.Fatalf("after FinishPush: due %v, attempts %d", pushDue, attempts)
 	}
 
 	// Completed while its push runs: the push ends, and the item is due again.
@@ -189,25 +189,67 @@ func TestPGStorePushQueue(t *testing.T) {
 	if err := g.Complete(ctx, u.ID, itemID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishPush(ctx, j, true); err != nil {
+	if err := s.FinishPush(ctx, j); err != nil {
 		t.Fatal(err)
 	}
-	if j, err = claimOurs(); err != nil || !j.Completed || !j.Synced {
-		t.Fatalf("claim of the completed item = %+v, %v; want completed and synced", j, err)
+	if j, err = claimOurs(); err != nil || !j.Completed {
+		t.Fatalf("claim of the completed item = %+v, %v; want completed", j, err)
 	}
 
-	// Disconnecting forgets the sync state; a completed item is not pushed again.
+	// Disconnecting while the push runs: the push's end must not undo the reset.
 	if deleted, err := s.DeleteAccount(ctx, u.ID, a.ID); err != nil || !deleted {
 		t.Fatalf("DeleteAccount = %v, %v", deleted, err)
 	}
-	var pushNull, syncedNull bool
-	if err := pool.QueryRow(ctx,
-		`SELECT google_push_at IS NULL, google_synced_at IS NULL FROM items WHERE id = $1`, itemID,
-	).Scan(&pushNull, &syncedNull); err != nil {
+	if err := s.FinishPush(ctx, j); err != nil {
 		t.Fatal(err)
 	}
-	if !pushNull || !syncedNull {
-		t.Fatalf("after DeleteAccount: push_at NULL %v, synced_at NULL %v; want both", pushNull, syncedNull)
+	if err := s.RetryPush(ctx, j, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var pushNull bool
+	var attempts int
+	if err := pool.QueryRow(ctx,
+		`SELECT google_push_at IS NULL, google_push_attempts FROM items WHERE id = $1`, itemID,
+	).Scan(&pushNull, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if !pushNull || attempts != 0 { // a completed item is not pushed to the next connection
+		t.Fatalf("after DeleteAccount and the old push's end: push_at NULL %v, attempts %d", pushNull, attempts)
+	}
+
+	// An open item of a lost connection goes to the next one.
+	openID, err := g.CaptureText(ctx, u.ID, "call the bank")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Clarify(ctx, u.ID, openID, gtd.Calendar{DueAt: due}); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := s.SaveAccount(ctx, u.ID, []byte("sealed"), "belka-cal"); err != nil || !saved {
+		t.Fatalf("SaveAccount = %v, %v", saved, err)
+	}
+	a, err = s.Account(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := s.ClaimPush(ctx)
+	if err != nil || stale.ItemID != openID {
+		t.Fatalf("claim of the open item = %+v, %v", stale, err)
+	}
+	if _, err := s.DeleteAccount(ctx, u.ID, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishPush(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	var openDue bool
+	if err := pool.QueryRow(ctx,
+		`SELECT coalesce(google_push_at <= now(), false) FROM items WHERE id = $1`, openID,
+	).Scan(&openDue); err != nil {
+		t.Fatal(err)
+	}
+	if !openDue {
+		t.Fatal("an open item pushed to a disconnected calendar is not due for the next connection")
 	}
 	if deleted, err := s.DeleteAccount(ctx, u.ID, a.ID); err != nil || deleted {
 		t.Fatalf("second DeleteAccount = %v, %v; want not deleted", deleted, err)

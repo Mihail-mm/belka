@@ -15,14 +15,9 @@ import (
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 )
 
-type finished struct {
-	itemID uuid.UUID
-	synced bool
-}
-
 type fakePushQueue struct {
 	jobs     []PushJob
-	finished []finished
+	finished []uuid.UUID
 	retries  map[uuid.UUID]time.Time
 	accounts map[uuid.UUID]uuid.UUID // user ID → connection ID
 }
@@ -36,13 +31,13 @@ func (q *fakePushQueue) ClaimPush(context.Context) (PushJob, error) {
 	return j, nil
 }
 
-func (q *fakePushQueue) FinishPush(_ context.Context, j PushJob, synced bool) error {
-	q.finished = append(q.finished, finished{j.ItemID, synced})
+func (q *fakePushQueue) FinishPush(_ context.Context, j PushJob) error {
+	q.finished = append(q.finished, j.ItemID)
 	return nil
 }
 
-func (q *fakePushQueue) RetryPush(_ context.Context, itemID uuid.UUID, retryAt time.Time) error {
-	q.retries[itemID] = retryAt
+func (q *fakePushQueue) RetryPush(_ context.Context, j PushJob, retryAt time.Time) error {
+	q.retries[j.ItemID] = retryAt
 	return nil
 }
 
@@ -54,9 +49,12 @@ func (q *fakePushQueue) DeleteAccount(_ context.Context, userID, accountID uuid.
 	return true, nil
 }
 
+// fakeEvents is the «Belka» calendar: existing holds the IDs of its events.
 type fakeEvents struct {
-	err  error
-	puts []Event
+	err      error
+	existing map[string]bool
+	puts     []Event // PutEvent calls
+	updates  []Event // UpdateEvent calls that found the event
 }
 
 func (f *fakeEvents) PutEvent(_ context.Context, refreshToken, calendarID string, e Event) error {
@@ -64,7 +62,21 @@ func (f *fakeEvents) PutEvent(_ context.Context, refreshToken, calendarID string
 		return errors.New("wrong token or calendar")
 	}
 	f.puts = append(f.puts, e)
+	if f.err == nil {
+		f.existing[e.ID] = true
+	}
 	return f.err
+}
+
+func (f *fakeEvents) UpdateEvent(_ context.Context, refreshToken, calendarID string, e Event) (bool, error) {
+	if refreshToken != "refresh-1" || calendarID != "belka-cal" {
+		return false, errors.New("wrong token or calendar")
+	}
+	if f.err != nil || !f.existing[e.ID] {
+		return false, f.err
+	}
+	f.updates = append(f.updates, e)
+	return true, nil
 }
 
 type pushHarness struct {
@@ -89,7 +101,7 @@ func newPushHarness(t *testing.T) *pushHarness {
 		t.Fatal(err)
 	}
 	h := &pushHarness{
-		events:    &fakeEvents{},
+		events:    &fakeEvents{existing: map[string]bool{}},
 		messenger: &fakeMessenger{},
 		now:       time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC),
 		user:      uuid.New(),
@@ -129,26 +141,30 @@ func TestPushOpenItem(t *testing.T) {
 	if e.ID != EventID(j.ItemID) || e.Summary != "dentist" || !e.Start.Equal(j.DueAt) || e.AllDay || e.Location.String() != "Asia/Tbilisi" {
 		t.Fatalf("event = %+v", e)
 	}
-	if len(h.queue.finished) != 1 || h.queue.finished[0] != (finished{j.ItemID, true}) {
-		t.Fatalf("finished = %v, want the item synced", h.queue.finished)
+	if len(h.queue.finished) != 1 || h.queue.finished[0] != j.ItemID {
+		t.Fatalf("finished = %v, want the item", h.queue.finished)
 	}
 }
 
 func TestPushCompletedItem(t *testing.T) {
 	h := newPushHarness(t)
-	synced := h.job()
-	synced.Completed, synced.Synced = true, true
+	pushed := h.job()
+	pushed.Completed = true
+	// Google has its event, even if the push that made it lost its reply.
+	h.events.existing[EventID(pushed.ItemID)] = true
 	never := h.job()
 	never.Completed = true // done before it ever reached Google
 
-	h.run(t, synced, never)
+	h.run(t, pushed, never)
 
-	if len(h.events.puts) != 1 || h.events.puts[0].Summary != "✓ dentist" {
-		t.Fatalf("puts = %+v, want only the synced item marked done", h.events.puts)
+	if len(h.events.puts) != 0 {
+		t.Fatalf("puts = %+v: a completed item must not create an event", h.events.puts)
 	}
-	want := []finished{{synced.ItemID, true}, {never.ItemID, false}}
-	if len(h.queue.finished) != 2 || h.queue.finished[0] != want[0] || h.queue.finished[1] != want[1] {
-		t.Fatalf("finished = %v, want %v", h.queue.finished, want)
+	if len(h.events.updates) != 1 || h.events.updates[0].ID != EventID(pushed.ItemID) || h.events.updates[0].Summary != "✓ dentist" {
+		t.Fatalf("updates = %+v, want the pushed item marked done", h.events.updates)
+	}
+	if len(h.queue.finished) != 2 {
+		t.Fatalf("finished = %v, want both items", h.queue.finished)
 	}
 }
 

@@ -237,6 +237,18 @@ func TestPutEvent(t *testing.T) {
 	}
 }
 
+func TestUpdateEventDoesNotCreate(t *testing.T) {
+	f := &fakeGoogle{events: map[string]map[string]any{}}
+	found, err := f.client(t).UpdateEvent(t.Context(), "refresh-1", "belka-cal",
+		Event{ID: "abcde", Summary: "✓ x", Start: time.Now(), Location: time.UTC})
+	if err != nil || found {
+		t.Fatalf("UpdateEvent of a missing event = %v, %v; want not found", found, err)
+	}
+	if len(f.events) != 0 {
+		t.Fatalf("events = %v: UpdateEvent created one", f.events)
+	}
+}
+
 func TestPutEventAccessLost(t *testing.T) {
 	e := Event{ID: "abcde", Summary: "x", Start: time.Now(), Location: time.UTC}
 

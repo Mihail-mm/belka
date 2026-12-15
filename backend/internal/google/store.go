@@ -122,7 +122,7 @@ func (s *PGStore) DeleteAccount(ctx context.Context, userID, accountID uuid.UUID
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE items
-			SET google_synced_at = NULL, google_push_attempts = 0,
+			SET google_push_attempts = 0,
 			    google_push_at = CASE WHEN completed_at IS NULL THEN now() END
 			WHERE user_id = $1 AND list = 'calendar'`, userID,
 		); err != nil {
@@ -152,11 +152,11 @@ func (s *PGStore) ClaimPush(ctx context.Context) (PushJob, error) {
 		  AND a.user_id = i.user_id AND u.id = i.user_id
 		  AND ui.user_id = i.user_id AND ui.provider = 'telegram'
 		RETURNING i.id, i.user_id, ui.external_id, u.locale, u.timezone,
-		          i.content, i.due_at, i.due_all_day, i.completed_at IS NOT NULL, i.google_synced_at IS NOT NULL,
+		          i.content, i.due_at, i.due_all_day, i.completed_at IS NOT NULL,
 		          i.google_push_attempts, i.updated_at, a.id, a.calendar_id, a.refresh_token`,
 		pushLease.Seconds(),
 	).Scan(&j.ItemID, &j.UserID, &telegramID, &locale, &j.Timezone,
-		&j.Content, &j.DueAt, &j.AllDay, &j.Completed, &j.Synced,
+		&j.Content, &j.DueAt, &j.AllDay, &j.Completed,
 		&j.Attempts, &j.Version, &j.AccountID, &j.CalendarID, &j.SealedToken)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PushJob{}, ErrNoPushJob
@@ -172,14 +172,19 @@ func (s *PGStore) ClaimPush(ctx context.Context) (PushJob, error) {
 	return j, nil
 }
 
+// stillConnected limits FinishPush and RetryPush to a job whose connection still
+// exists. A push that ends after a disconnect must not overwrite the reset done by
+// DeleteAccount: the item has to go to the next connection's calendar. Both take
+// the item's row lock, so the reset always comes last.
+const stillConnected = ` AND EXISTS (SELECT 1 FROM google_accounts a WHERE a.user_id = items.user_id AND a.id = $2)`
+
 // FinishPush implements PushQueue. An item changed during the push is due again.
-func (s *PGStore) FinishPush(ctx context.Context, j PushJob, synced bool) error {
+func (s *PGStore) FinishPush(ctx context.Context, j PushJob) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE items
-		SET google_push_at = CASE WHEN updated_at = $2 THEN NULL ELSE now() END,
-		    google_push_attempts = 0,
-		    google_synced_at = CASE WHEN $3 THEN now() ELSE google_synced_at END
-		WHERE id = $1`, j.ItemID, j.Version, synced)
+		SET google_push_at = CASE WHEN updated_at = $3 THEN NULL ELSE now() END,
+		    google_push_attempts = 0
+		WHERE id = $1`+stillConnected, j.ItemID, j.AccountID, j.Version)
 	if err != nil {
 		return fmt.Errorf("finish google push: %w", err)
 	}
@@ -187,10 +192,10 @@ func (s *PGStore) FinishPush(ctx context.Context, j PushJob, synced bool) error 
 }
 
 // RetryPush implements PushQueue.
-func (s *PGStore) RetryPush(ctx context.Context, itemID uuid.UUID, retryAt time.Time) error {
+func (s *PGStore) RetryPush(ctx context.Context, j PushJob, retryAt time.Time) error {
 	if _, err := s.pool.Exec(ctx, `
-		UPDATE items SET google_push_at = $2, google_push_attempts = google_push_attempts + 1
-		WHERE id = $1`, itemID, retryAt,
+		UPDATE items SET google_push_at = $3, google_push_attempts = google_push_attempts + 1
+		WHERE id = $1`+stillConnected, j.ItemID, j.AccountID, retryAt,
 	); err != nil {
 		return fmt.Errorf("retry google push: %w", err)
 	}
