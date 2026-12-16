@@ -22,6 +22,7 @@ type Entry struct {
 	ProjectTitle string    // next: a project's step
 	DueAt        time.Time // calendar
 	DueAllDay    bool      // calendar
+	ReadOnly     bool      // calendar: an event of the user's main Google calendar
 	WaitingFor   string    // waiting
 	WaitingSince time.Time // waiting
 	// WaitingExpectedAt is the local midnight of the day the answer is expected; zero if none.
@@ -59,7 +60,8 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.id, i.content, coalesce(c.name, ''), coalesce(p.title, ''),
-		       i.due_at, i.due_all_day, coalesce(i.waiting_for, ''), i.waiting_since, i.waiting_expected_at
+		       i.due_at, i.due_all_day, i.google_calendar IS NOT DISTINCT FROM 'primary',
+		       coalesce(i.waiting_for, ''), i.waiting_since, i.waiting_expected_at
 		FROM items i
 		LEFT JOIN contexts c ON c.id = i.context_id
 		LEFT JOIN projects p ON p.id = i.project_id
@@ -77,7 +79,8 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 			e                      Entry
 			due, waiting, expected *time.Time
 		)
-		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.WaitingFor, &waiting, &expected)
+		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.ReadOnly,
+			&e.WaitingFor, &waiting, &expected)
 		if due != nil {
 			e.DueAt = *due
 		}
@@ -100,14 +103,16 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 
 // Complete marks an open next action, waiting-for or calendar item as done
 // and cancels its pending reminders; a calendar item is marked for a push to Google.
-// Returns ErrNotOpen if there is no such open item.
+// Returns ErrNotOpen if there is no such open item. An event of the user's main
+// Google calendar is read-only and cannot be completed.
 func (s *Service) Complete(ctx context.Context, userID, itemID uuid.UUID) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 			UPDATE items SET completed_at = now(), updated_at = now(),
 			       google_push_at = CASE WHEN list = 'calendar' THEN now() ELSE google_push_at END
 			WHERE id = $1 AND user_id = $2 AND completed_at IS NULL
-			  AND list IN ('next', 'waiting', 'calendar')`, itemID, userID)
+			  AND list IN ('next', 'waiting', 'calendar')
+			  AND google_calendar IS DISTINCT FROM 'primary'`, itemID, userID)
 		if err != nil {
 			return fmt.Errorf("complete item: %w", err)
 		}

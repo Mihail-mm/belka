@@ -173,6 +173,7 @@ func apply(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, content str
 		args = append(args, strings.TrimSpace(d.For), expectedAt)
 	case Calendar:
 		sql = `UPDATE items SET list = 'calendar', due_at = $3, due_all_day = $4,
+		       google_event_id = replace(id::text, '-', ''), google_calendar = 'belka',
 		       google_push_at = now(), updated_at = now()` + where
 		args = append(args, d.DueAt, d.AllDay)
 	case Project:

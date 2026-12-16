@@ -52,7 +52,7 @@ func (s *PGStore) NextFireAt(ctx context.Context) (time.Time, bool, error) {
 func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT r.id, r.kind, ui.external_id, u.locale, u.timezone,
-		       i.id, i.content, i.due_at, coalesce(i.due_all_day, false),
+		       i.id, i.content, i.due_at, coalesce(i.due_all_day, false), i.google_calendar IS NOT DISTINCT FROM 'primary',
 		       coalesce(i.waiting_for, ''), i.waiting_expected_at,
 		       CASE WHEN r.kind = 'daily_review' THEN
 		           (SELECT count(*) FROM items x
@@ -75,7 +75,7 @@ func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder
 			expectedAt *time.Time
 		)
 		if err := row.Scan(&r.ID, &r.Kind, &telegramID, &locale, &r.Timezone,
-			&itemID, &content, &dueAt, &r.DueAllDay, &r.WaitingFor, &expectedAt, &r.InboxCount); err != nil {
+			&itemID, &content, &dueAt, &r.DueAllDay, &r.ReadOnly, &r.WaitingFor, &expectedAt, &r.InboxCount); err != nil {
 			return Reminder{}, err
 		}
 		if itemID != nil {

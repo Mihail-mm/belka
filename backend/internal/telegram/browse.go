@@ -210,7 +210,7 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 		}
 		n := strconv.Itoa(page*pageSize + i + 1)
 		b.WriteString("\n" + n + ". " + entryLine(u, v, e, now, loc))
-		if completable[v] {
+		if completable[v] && !e.ReadOnly {
 			done = append(done, Button{Text: "✓ " + n, Data: donePrefix + string(v) + ":" + strconv.Itoa(page) + ":" + encodeID(e.ID)})
 		}
 	}
@@ -248,7 +248,7 @@ func entryLine(u identity.User, v view, e gtd.Entry, now time.Time, loc *time.Lo
 		return line
 	case viewCalendar:
 		line := formatDate(e.DueAt, !e.DueAllDay, now, loc) + " — " + content
-		if overdue(e, now, loc) {
+		if !e.ReadOnly && overdue(e, now, loc) { // a past Google event needs no action
 			return "⚠ " + line
 		}
 		return line

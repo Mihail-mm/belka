@@ -106,3 +106,17 @@ func TestUnblockedResumesARegisteredUser(t *testing.T) {
 		t.Fatalf("unblocked = %v, want [%v]", x.ids.unblocked, u.ID)
 	}
 }
+
+func TestReminderOfReadOnlyEventHasNoButton(t *testing.T) {
+	msg, err := reminderMessage(scheduler.Reminder{
+		Kind: scheduler.KindItemDue, Locale: i18n.EN, Timezone: "Asia/Tbilisi", ItemContent: "standup",
+		DueAt: time.Date(2026, 12, 25, 10, 30, 0, 0, time.UTC), ReadOnly: true,
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, msg, "standup")
+	if len(msg.Keyboard) != 0 {
+		t.Fatalf("keyboard = %v, want none for a read-only event", msg.Keyboard)
+	}
+}
