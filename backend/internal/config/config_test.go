@@ -86,3 +86,17 @@ func TestLoadGoogle(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadWebURL(t *testing.T) {
+	t.Setenv("BELKA_DATABASE_URL", "postgres://localhost/belka")
+	t.Setenv("BELKA_TELEGRAM_TOKEN", "token")
+
+	t.Setenv("BELKA_WEB_URL", "https://belka.example.com/app/")
+	if cfg, err := Load(); err != nil || cfg.WebURL != "https://belka.example.com/app/" {
+		t.Fatalf("Load = %+v, %v", cfg, err)
+	}
+	t.Setenv("BELKA_WEB_URL", "http://belka.example.com/app/")
+	if _, err := Load(); err == nil {
+		t.Fatal("a Mini App URL without HTTPS was accepted")
+	}
+}

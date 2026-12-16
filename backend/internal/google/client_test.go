@@ -89,6 +89,18 @@ func (f *fakeGoogle) client(t *testing.T) *Client {
 		f.events[r.PathValue("id")] = body
 		_ = json.NewEncoder(w).Encode(body)
 	})
+	mux.HandleFunc("DELETE /calendar/v3/calendars/{cal}/events/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer access-2" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if _, ok := f.events[r.PathValue("id")]; !ok {
+			http.Error(w, "gone", http.StatusGone) // as Google answers for a deleted event
+			return
+		}
+		delete(f.events, r.PathValue("id"))
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("PATCH /calendar/v3/calendars/{cal}/events/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer access-2" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -261,7 +273,7 @@ func TestPutEvent(t *testing.T) {
 		t.Fatalf("inserted = %v, want the new event created with its own ID", f.inserted)
 	}
 	got := f.events[id]
-	if got["summary"] != "dentist" ||
+	if got["summary"] != "dentist" || got["status"] != "confirmed" ||
 		got["start"].(map[string]any)["dateTime"] != "2026-12-20T09:30:00+04:00" ||
 		got["end"].(map[string]any)["dateTime"] != "2026-12-20T10:00:00+04:00" ||
 		got["start"].(map[string]any)["timeZone"] != "Asia/Tbilisi" ||
@@ -281,6 +293,20 @@ func TestPutEvent(t *testing.T) {
 		got["start"].(map[string]any)["date"] != "2026-12-20" ||
 		got["end"].(map[string]any)["date"] != "2026-12-21" {
 		t.Fatalf("all-day event = %v", got)
+	}
+}
+
+func TestDeleteEvent(t *testing.T) {
+	f := &fakeGoogle{events: map[string]map[string]any{"evt1": {"summary": "dentist"}}}
+	c := f.client(t)
+	if err := c.DeleteEvent(t.Context(), "refresh-1", "belka-cal", "evt1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.events["evt1"]; ok {
+		t.Fatal("the event is still there")
+	}
+	if err := c.DeleteEvent(t.Context(), "refresh-1", "belka-cal", "evt1"); err != nil {
+		t.Fatalf("deleting a deleted event: %v; want it counted as deleted", err)
 	}
 }
 

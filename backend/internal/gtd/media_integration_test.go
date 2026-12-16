@@ -112,7 +112,7 @@ func TestParallelAlbumBecomesOneItem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Media{{MediaPhoto, "f1"}, {MediaPhoto, "f2"}, {MediaPhoto, "f3"}, {MediaPhoto, "f4"}, {MediaPhoto, "f5"}}
+	want := []Media{{Kind: MediaPhoto, FileID: "f1"}, {Kind: MediaPhoto, FileID: "f2"}, {Kind: MediaPhoto, FileID: "f3"}, {Kind: MediaPhoto, FileID: "f4"}, {Kind: MediaPhoto, FileID: "f5"}}
 	if !slices.Equal(media, want) {
 		t.Fatalf("media = %+v, want in message order", media)
 	}
@@ -169,9 +169,9 @@ func TestEntryHasMedia(t *testing.T) {
 	}
 	got := map[string]bool{}
 	for _, e := range entries {
-		got[e.Content] = e.HasMedia
+		got[e.Content] = e.Cover != nil
 	}
 	if len(got) != 2 || got["plain"] || !got["receipt"] {
-		t.Fatalf("HasMedia = %v", got)
+		t.Fatalf("has a cover = %v", got)
 	}
 }

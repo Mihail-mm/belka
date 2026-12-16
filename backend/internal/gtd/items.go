@@ -36,6 +36,7 @@ type Item struct {
 	Content string
 	Done    bool
 	Forward Forward
+	Notes   string
 }
 
 // Context is where a next action can be done (Home, Calls, ...).
@@ -45,11 +46,11 @@ type Context struct {
 }
 
 // itemColumns are the columns scanItem reads.
-const itemColumns = `id, list, content, completed_at IS NOT NULL, coalesce(forward_from, ''), coalesce(forward_url, '')`
+const itemColumns = `id, list, content, completed_at IS NOT NULL, coalesce(forward_from, ''), coalesce(forward_url, ''), notes`
 
 func scanItem(row pgx.Row) (Item, error) {
 	var it Item
-	err := row.Scan(&it.ID, &it.List, &it.Content, &it.Done, &it.Forward.From, &it.Forward.URL)
+	err := row.Scan(&it.ID, &it.List, &it.Content, &it.Done, &it.Forward.From, &it.Forward.URL, &it.Notes)
 	return it, err
 }
 

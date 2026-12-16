@@ -1,8 +1,8 @@
 # API design (DRAFT v0.1)
 
-> Two inbound interfaces call the **same application services**: the Telegram bot (MVP) and the HTTP API (with the React web app, post-MVP).
-> Designing the HTTP API now fixes the use-case boundary, so the bot does not grow logic of its own.
-> In the MVP only `/healthz` and `/readyz` are served over HTTP.
+> Two inbound interfaces call the **same application services**: the Telegram bot and the HTTP API (for the web board).
+> Designing the HTTP API early fixed the use-case boundary, so the bot does not grow logic of its own.
+> Served today: `/healthz`, `/readyz` and the board's endpoints (§3 "Board"); the other sections are the draft.
 
 ## 1. Use cases → interfaces
 
@@ -27,7 +27,7 @@
 |-------|------------|
 | Base path | `/api/v1` |
 | Format | JSON, `snake_case` fields, timestamps RFC 3339 in UTC |
-| Auth | Telegram Login Widget → server verifies the hash with the bot token → `HttpOnly; Secure; SameSite=Lax` session cookie (server-side session in Postgres, table added with the web app) |
+| Auth | Telegram Mini App `initData` or Telegram Login Widget → server verifies the hash with the bot token (data older than 24 h is refused) → **bearer token** (`Authorization: Bearer`), 30 days, its SHA-256 kept in `web_sessions`. Not a cookie: in Telegram Web the Mini App runs in a third-party iframe, where cookies are blocked. Only users who pressed Start in the bot sign in (`403 start_bot_first`) |
 | Tenancy | User is taken from the session only; IDs from other users return `404`, never `403` (no existence leaks) |
 | Errors | RFC 9457 `application/problem+json` with a stable `code` (e.g. `context_required`, `context_in_use`) and a localized `title` |
 | Pagination | Cursor (keyset on `created_at, id`): `?limit=50&cursor=…` → `{ "data": [...], "next_cursor": "…" }` |
@@ -42,6 +42,27 @@
 |--------|------|-------------|
 | GET | `/healthz` | Liveness: process is up. Does **not** touch the DB (would wake a scaled-to-zero DB) |
 | GET | `/readyz` | Readiness: bot loop and scheduler started |
+
+### Board (served)
+
+| Method | Path | Body | Response |
+|--------|------|------|----------|
+| POST | `/api/v1/auth/webapp` | `{ init_data }` — `Telegram.WebApp.initData` | `{ token }` |
+| POST | `/api/v1/auth/widget` | the Login Widget's user fields as they are | `{ token }` |
+| POST | `/api/v1/auth/logout` | — | `204` |
+| GET | `/api/v1/config` | — (no sign-in) | `{ bot_username }` for the Login Widget |
+| GET | `/api/v1/me` | — | `{ locale, timezone }` |
+| GET | `/api/v1/board` | — | `{ lists: { inbox, next, waiting, calendar, someday, notes: { cards: Card[], more } }, projects, contexts }`, at most 300 cards a column |
+| GET | `/api/v1/items/{id}` | — | `{ id, list, content, done, notes, forward_from, forward_url, media: Media[] }` |
+| POST | `/api/v1/items` | `{ content }` | `201 { id }` in the Inbox |
+| PATCH | `/api/v1/items/{id}` | `{ notes }` | `204` |
+| POST | `/api/v1/items/{id}/complete` | — | `204`; next, waiting and calendar items (others: move `done_now`) |
+| POST | `/api/v1/items/{id}/move` | `{ decision }`: `Decision` below plus `{"type":"inbox"}`; days as `expected_on` / `due_on` (`YYYY-MM-DD`), a calendar item's time as `due_time` (`HH:MM`, none = all day), all in the user's timezone | `204`; `409 not_open` / `read_only` / `context_not_found`, `422 invalid_decision` |
+| POST | `/api/v1/items/{id}/send-media` | — | `204`; the bot sends the item's media to the user's chat |
+| GET | `/api/v1/media/{user}/{item}/{n}?exp&sig[&thumb=1]` | — (signed link, 1 h) | the file from Telegram; `Range` passes through; `413 file_too_large` over the Bot API's 20 MB |
+
+`Card`: `{ id, content, context_name?, project_title?, due_at, due_all_day, read_only, waiting_for?, waiting_since, waiting_expected_at, has_notes, cover: Media | null }`.
+`Media`: `{ kind: "photo" | "video", url, thumb_url | null }` — signed links, because `<img>` and `<video>` cannot send the bearer token.
 
 ### Auth & profile
 

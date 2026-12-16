@@ -21,6 +21,11 @@ type Config struct {
 	OpenAIAPIKey string
 	// Google enables Google Calendar. Optional: on when BELKA_GOOGLE_CLIENT_ID is set.
 	Google *Google
+	// WebURL is the board's public HTTPS address, e.g. https://belka.example.com/app/.
+	// Optional: when set, the bot's menu button opens the board as a Mini App.
+	WebURL string
+	// WebDir holds the board's built app, served at /app/. Optional: the image sets it.
+	WebDir string
 }
 
 // Google is the Google Calendar configuration.
@@ -40,6 +45,8 @@ func Load() (Config, error) {
 		TelegramToken: os.Getenv("BELKA_TELEGRAM_TOKEN"),
 		HTTPAddr:      os.Getenv("BELKA_HTTP_ADDR"),
 		OpenAIAPIKey:  os.Getenv("BELKA_OPENAI_API_KEY"),
+		WebURL:        os.Getenv("BELKA_WEB_URL"),
+		WebDir:        os.Getenv("BELKA_WEB_DIR"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("BELKA_DATABASE_URL is required")
@@ -49,6 +56,11 @@ func Load() (Config, error) {
 	}
 	if cfg.HTTPAddr == "" {
 		cfg.HTTPAddr = ":8080"
+	}
+	if cfg.WebURL != "" {
+		if u, err := url.Parse(cfg.WebURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			return Config{}, fmt.Errorf("BELKA_WEB_URL %q must be an https URL: Telegram opens Mini Apps only over HTTPS", cfg.WebURL)
+		}
 	}
 	google, err := loadGoogle()
 	if err != nil {

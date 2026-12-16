@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -192,6 +193,9 @@ func mediaMessage(msg *models.Message) gtd.Message {
 		m.Media = &gtd.Media{Kind: gtd.MediaPhoto, FileID: msg.Photo[len(msg.Photo)-1].FileID}
 	} else {
 		m.Media = &gtd.Media{Kind: gtd.MediaVideo, FileID: msg.Video.FileID}
+		if msg.Video.Thumbnail != nil {
+			m.Media.ThumbFileID = msg.Video.Thumbnail.FileID
+		}
 	}
 	if msg.ForwardOrigin != nil {
 		m.Forward = forwardOf(msg.ForwardOrigin)
@@ -405,4 +409,41 @@ func inlineKeyboard(rows [][]Button) *models.InlineKeyboardMarkup {
 		kb = append(kb, r)
 	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: kb}
+}
+
+// Username is the bot's username, which the Telegram Login Widget needs.
+func (b *Bot) Username() string { return b.usernames[0] }
+
+// FileLink returns where to download a file kept in Telegram. The link holds the bot
+// token: it must never reach a user or a log. tooBig means the Bot API refuses to
+// hand out files of this size (over 20 MB).
+func (b *Bot) FileLink(ctx context.Context, fileID string) (string, bool, error) {
+	file, err := b.api.GetFile(ctx, &bot.GetFileParams{FileID: fileID})
+	if errors.Is(err, bot.ErrorBadRequest) && strings.Contains(err.Error(), "file is too big") {
+		return "", true, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("telegram getFile: %w", err)
+	}
+	return b.api.FileDownloadLink(file), false, nil
+}
+
+// SendMedia sends photos and videos to the user's chat.
+func (b *Bot) SendMedia(ctx context.Context, telegramID int64, media []gtd.Media) error {
+	if err := b.sendMedia(ctx, telegramID, media); err != nil {
+		return fmt.Errorf("telegram send media: %w", err)
+	}
+	return nil
+}
+
+// SetBoardButton makes the menu button next to the message field open the board
+// at url as a Mini App, in every chat with the bot.
+func (b *Bot) SetBoardButton(ctx context.Context, url string) error {
+	_, err := b.api.SetChatMenuButton(ctx, &bot.SetChatMenuButtonParams{
+		MenuButton: models.MenuButtonWebApp{Type: models.MenuButtonTypeWebApp, Text: "Belka", WebApp: models.WebAppInfo{URL: url}},
+	})
+	if err != nil {
+		return fmt.Errorf("telegram setChatMenuButton: %w", err)
+	}
+	return nil
 }

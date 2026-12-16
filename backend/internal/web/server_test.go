@@ -1,0 +1,432 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Mihail-mm/belka/backend/internal/gtd"
+	"github.com/Mihail-mm/belka/backend/internal/i18n"
+	"github.com/Mihail-mm/belka/backend/internal/identity"
+)
+
+type fakeUsers map[int64]identity.User
+
+func (f fakeUsers) FindByTelegramID(_ context.Context, telegramID int64) (identity.User, error) {
+	u, ok := f[telegramID]
+	if !ok {
+		return identity.User{}, identity.ErrNotFound
+	}
+	return u, nil
+}
+
+type fakeSessions map[string]Session
+
+func (f fakeSessions) Create(_ context.Context, userID uuid.UUID, telegramID int64) (string, error) {
+	token := "token-" + userID.String()
+	f[token] = Session{User: identity.User{ID: userID, Locale: i18n.EN, Timezone: "Asia/Tbilisi"}, TelegramID: telegramID}
+	return token, nil
+}
+
+func (f fakeSessions) Session(_ context.Context, token string) (Session, error) {
+	s, ok := f[token]
+	if !ok {
+		return Session{}, ErrNoSession
+	}
+	return s, nil
+}
+
+func (f fakeSessions) Delete(_ context.Context, token string) error {
+	delete(f, token)
+	return nil
+}
+
+// fakeGTD holds one user's items; other users see none of them.
+type fakeGTD struct {
+	owner    uuid.UUID
+	lists    map[gtd.List][]gtd.Entry
+	items    map[uuid.UUID]gtd.Item
+	media    map[uuid.UUID][]gtd.Media
+	moves    map[uuid.UUID]gtd.Decision
+	captured []string
+}
+
+func (f *fakeGTD) mine(userID, itemID uuid.UUID) error {
+	if _, ok := f.items[itemID]; !ok || userID != f.owner {
+		return gtd.ErrNotFound
+	}
+	return nil
+}
+
+func (f *fakeGTD) ListPage(_ context.Context, _ uuid.UUID, list gtd.List, _, _ int) ([]gtd.Entry, bool, error) {
+	return f.lists[list], false, nil
+}
+
+func (f *fakeGTD) ActiveProjects(context.Context, uuid.UUID, int, int) ([]gtd.ProjectSummary, bool, error) {
+	return []gtd.ProjectSummary{{ID: uuid.New(), Title: "kitchen", NextActions: 0}}, false, nil
+}
+
+func (f *fakeGTD) Contexts(context.Context, uuid.UUID) ([]gtd.Context, error) {
+	return []gtd.Context{{ID: uuid.New(), Name: "Home"}}, nil
+}
+
+func (f *fakeGTD) Item(_ context.Context, userID, itemID uuid.UUID) (gtd.Item, error) {
+	if err := f.mine(userID, itemID); err != nil {
+		return gtd.Item{}, err
+	}
+	return f.items[itemID], nil
+}
+
+func (f *fakeGTD) Media(_ context.Context, userID, itemID uuid.UUID) ([]gtd.Media, error) {
+	if userID != f.owner {
+		return nil, nil
+	}
+	return f.media[itemID], nil
+}
+
+func (f *fakeGTD) CaptureText(_ context.Context, _ uuid.UUID, content string) (uuid.UUID, error) {
+	if strings.TrimSpace(content) == "" {
+		return uuid.Nil, gtd.ErrEmptyContent
+	}
+	f.captured = append(f.captured, content)
+	return uuid.New(), nil
+}
+
+func (f *fakeGTD) SetNotes(_ context.Context, userID, itemID uuid.UUID, notes string) error {
+	if err := f.mine(userID, itemID); err != nil {
+		return err
+	}
+	it := f.items[itemID]
+	it.Notes = notes
+	f.items[itemID] = it
+	return nil
+}
+
+func (f *fakeGTD) Complete(_ context.Context, userID, itemID uuid.UUID) error {
+	if err := f.mine(userID, itemID); err != nil {
+		return gtd.ErrNotOpen
+	}
+	return nil
+}
+
+func (f *fakeGTD) Move(_ context.Context, userID, itemID uuid.UUID, d gtd.Decision) error {
+	if err := f.mine(userID, itemID); err != nil {
+		return gtd.ErrNotOpen
+	}
+	f.moves[itemID] = d
+	return nil
+}
+
+// fakeTelegram serves files from a test server; "big" files are over the Bot API limit.
+type fakeTelegram struct {
+	fileServer string
+	sent       map[int64][]gtd.Media
+}
+
+func (f *fakeTelegram) FileLink(_ context.Context, fileID string) (string, bool, error) {
+	if strings.HasPrefix(fileID, "big") {
+		return "", true, nil
+	}
+	return f.fileServer + "/file/" + fileID, false, nil
+}
+
+func (f *fakeTelegram) SendMedia(_ context.Context, telegramID int64, media []gtd.Media) error {
+	f.sent[telegramID] = media
+	return nil
+}
+
+const tgOwner int64 = 42
+
+type apiHarness struct {
+	t        *testing.T
+	srv      *Server
+	mux      *http.ServeMux
+	gtd      *fakeGTD
+	telegram *fakeTelegram
+	owner    uuid.UUID
+	token    string
+}
+
+func newAPIHarness(t *testing.T) *apiHarness {
+	t.Helper()
+	owner := uuid.New()
+	files := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := "bytes of " + strings.TrimPrefix(r.URL.Path, "/file/")
+		if rng := r.Header.Get("Range"); rng != "" {
+			w.Header().Set("Content-Range", "bytes 0-3/"+strconv.Itoa(len(body)))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = io.WriteString(w, body[:4])
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(files.Close)
+	g := &fakeGTD{
+		owner: owner, lists: map[gtd.List][]gtd.Entry{}, items: map[uuid.UUID]gtd.Item{},
+		media: map[uuid.UUID][]gtd.Media{}, moves: map[uuid.UUID]gtd.Decision{},
+	}
+	tg := &fakeTelegram{fileServer: files.URL, sent: map[int64][]gtd.Media{}}
+	users := fakeUsers{tgOwner: {ID: owner, Locale: i18n.EN, Timezone: "Asia/Tbilisi"}}
+	srv, err := NewServer(users, fakeSessions{}, g, tg, testToken, "belka_bot", slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.now = func() time.Time { return authNow }
+	mux := http.NewServeMux()
+	srv.Routes(mux)
+	x := &apiHarness{t: t, srv: srv, mux: mux, gtd: g, telegram: tg, owner: owner}
+	x.token = x.signIn(initData(authNow, `{"id":42}`)).token(t)
+	return x
+}
+
+type result struct{ *httptest.ResponseRecorder }
+
+func (r result) token(t *testing.T) string {
+	t.Helper()
+	var body struct{ Token string }
+	r.decode(t, &body)
+	if body.Token == "" {
+		t.Fatalf("no token: %d %s", r.Code, r.Body)
+	}
+	return body.Token
+}
+
+func (r result) decode(t *testing.T, v any) {
+	t.Helper()
+	if err := json.Unmarshal(r.Body.Bytes(), v); err != nil {
+		t.Fatalf("decode %q: %v", r.Body, err)
+	}
+}
+
+// wantProblem checks the status and the error code.
+func (r result) wantProblem(t *testing.T, status int, code string) {
+	t.Helper()
+	var p struct{ Code string }
+	r.decode(t, &p)
+	if r.Code != status || p.Code != code {
+		t.Fatalf("got %d %q, want %d %q", r.Code, p.Code, status, code)
+	}
+}
+
+func (x *apiHarness) do(method, path, token string, body any, header ...string) result {
+	x.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			x.t.Fatal(err)
+		}
+		reader = bytes.NewReader(b)
+	}
+	req := httptest.NewRequestWithContext(x.t.Context(), method, path, reader)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	rec := httptest.NewRecorder()
+	x.mux.ServeHTTP(rec, req)
+	return result{rec}
+}
+
+func (x *apiHarness) signIn(data string) result {
+	return x.do("POST", "/api/v1/auth/webapp", "", map[string]string{"init_data": data})
+}
+
+func TestSignIn(t *testing.T) {
+	x := newAPIHarness(t)
+	x.signIn(initData(authNow, `{"id":7}`)).wantProblem(t, http.StatusForbidden, "start_bot_first")
+	x.signIn(initData(authNow.Add(-48*time.Hour), `{"id":42}`)).wantProblem(t, http.StatusUnauthorized, "bad_login")
+
+	widget := widgetFields(authNow)
+	body := map[string]any{
+		"id": 42, "first_name": widget["first_name"], "username": widget["username"],
+		"auth_date": authNow.Unix(), "hash": widget["hash"],
+	}
+	if token := x.do("POST", "/api/v1/auth/widget", "", body).token(t); token == "" {
+		t.Fatal("widget sign-in gave no token")
+	}
+
+	var me map[string]string
+	x.do("GET", "/api/v1/me", x.token, nil).decode(t, &me)
+	if me["locale"] != "en" || me["timezone"] != "Asia/Tbilisi" {
+		t.Fatalf("me = %v", me)
+	}
+	if r := x.do("POST", "/api/v1/auth/logout", x.token, nil); r.Code != http.StatusNoContent {
+		t.Fatalf("logout = %d", r.Code)
+	}
+	x.do("GET", "/api/v1/me", x.token, nil).wantProblem(t, http.StatusUnauthorized, "unauthorized")
+	x.do("GET", "/api/v1/board", "", nil).wantProblem(t, http.StatusUnauthorized, "unauthorized")
+}
+
+func TestBoard(t *testing.T) {
+	x := newAPIHarness(t)
+	photoItem := uuid.New()
+	x.gtd.lists[gtd.ListNext] = []gtd.Entry{{
+		ID: photoItem, Content: "receipt", ContextName: "Home", HasNotes: true,
+		Cover: &gtd.Media{Kind: gtd.MediaVideo, FileID: "clip", ThumbFileID: "clip-thumb"},
+	}}
+	x.gtd.lists[gtd.ListCalendar] = []gtd.Entry{{
+		ID: uuid.New(), Content: "team sync", ReadOnly: true,
+		DueAt: time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC),
+	}}
+	x.gtd.media[photoItem] = []gtd.Media{*x.gtd.lists[gtd.ListNext][0].Cover}
+
+	r := x.do("GET", "/api/v1/board", x.token, nil)
+	var board struct {
+		Lists map[string]struct {
+			Cards []cardJSON
+			More  bool
+		}
+		Projects []projectJSON
+		Contexts []contextJSON
+	}
+	r.decode(t, &board)
+	if len(board.Lists) != 6 || len(board.Lists["inbox"].Cards) != 0 || len(board.Projects) != 1 || len(board.Contexts) != 1 {
+		t.Fatalf("board = %s", r.Body)
+	}
+	next := board.Lists["next"].Cards[0]
+	if next.ContextName != "Home" || !next.HasNotes || next.Cover == nil || next.Cover.Kind != "video" || next.Cover.ThumbURL == nil {
+		t.Fatalf("next card = %+v", next)
+	}
+	cal := board.Lists["calendar"].Cards[0]
+	if !cal.ReadOnly || cal.DueAt == nil || cal.Cover != nil {
+		t.Fatalf("calendar card = %+v", cal)
+	}
+
+	thumb := x.do("GET", *next.Cover.ThumbURL, "", nil)
+	if thumb.Code != http.StatusOK || thumb.Body.String() != "bytes of clip-thumb" || thumb.Header().Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("thumbnail = %d %q %q", thumb.Code, thumb.Body, thumb.Header().Get("Content-Type"))
+	}
+}
+
+func TestMediaLinks(t *testing.T) {
+	x := newAPIHarness(t)
+	id := uuid.New()
+	x.gtd.items[id] = gtd.Item{
+		ID: id, List: gtd.ListInbox, Content: "trip", Notes: "tickets",
+		Forward: gtd.Forward{From: "Go News", URL: "https://t.me/gonews/7"},
+	}
+	x.gtd.media[id] = []gtd.Media{{Kind: gtd.MediaPhoto, FileID: "pic"}, {Kind: gtd.MediaVideo, FileID: "big-clip", ThumbFileID: "big-thumb"}}
+
+	var item struct {
+		Notes       string
+		ForwardFrom string `json:"forward_from"`
+		Media       []mediaJSON
+	}
+	x.do("GET", "/api/v1/items/"+id.String(), x.token, nil).decode(t, &item)
+	if item.Notes != "tickets" || item.ForwardFrom != "Go News" || len(item.Media) != 2 {
+		t.Fatalf("item = %+v", item)
+	}
+
+	photo := x.do("GET", item.Media[0].URL, "", nil)
+	if photo.Code != http.StatusOK || photo.Body.String() != "bytes of pic" {
+		t.Fatalf("photo = %d %q", photo.Code, photo.Body)
+	}
+	part := x.do("GET", item.Media[0].URL, "", nil, "Range", "bytes=0-3")
+	if part.Code != http.StatusPartialContent || part.Header().Get("Content-Range") == "" {
+		t.Fatalf("range = %d %v", part.Code, part.Header())
+	}
+	x.do("GET", item.Media[1].URL, "", nil).wantProblem(t, http.StatusRequestEntityTooLarge, "file_too_large")
+
+	other := strings.Replace(item.Media[0].URL, x.owner.String(), uuid.New().String(), 1)
+	x.do("GET", other, "", nil).wantProblem(t, http.StatusForbidden, "bad_media_link")
+	x.do("GET", strings.Replace(item.Media[0].URL, "/0?", "/1?", 1), "", nil).wantProblem(t, http.StatusForbidden, "bad_media_link")
+	x.srv.now = func() time.Time { return authNow.Add(2 * time.Hour) }
+	x.do("GET", item.Media[0].URL, "", nil).wantProblem(t, http.StatusForbidden, "bad_media_link")
+
+	if r := x.do("POST", "/api/v1/items/"+id.String()+"/send-media", x.token, nil); r.Code != http.StatusNoContent || len(x.telegram.sent[tgOwner]) != 2 {
+		t.Fatalf("send-media = %d, sent %v", r.Code, x.telegram.sent)
+	}
+}
+
+func TestItemChanges(t *testing.T) {
+	x := newAPIHarness(t)
+	id := uuid.New()
+	x.gtd.items[id] = gtd.Item{ID: id, List: gtd.ListInbox, Content: "trip"}
+	path := "/api/v1/items/" + id.String()
+
+	if r := x.do("POST", "/api/v1/items", x.token, map[string]string{"content": "buy milk"}); r.Code != http.StatusCreated || x.gtd.captured[0] != "buy milk" {
+		t.Fatalf("add = %d %v", r.Code, x.gtd.captured)
+	}
+	x.do("POST", "/api/v1/items", x.token, map[string]string{"content": " "}).wantProblem(t, http.StatusUnprocessableEntity, "empty_content")
+
+	if r := x.do("PATCH", path, x.token, map[string]string{"notes": "passport"}); r.Code != http.StatusNoContent || x.gtd.items[id].Notes != "passport" {
+		t.Fatalf("notes = %d %q", r.Code, x.gtd.items[id].Notes)
+	}
+	x.do("PATCH", "/api/v1/items/"+uuid.New().String(), x.token, map[string]string{"notes": "x"}).wantProblem(t, http.StatusNotFound, "not_found")
+	x.do("PATCH", "/api/v1/items/not-a-uuid", x.token, map[string]string{"notes": "x"}).wantProblem(t, http.StatusNotFound, "not_found")
+
+	move := func(d map[string]any) result {
+		return x.do("POST", path+"/move", x.token, map[string]any{"decision": d})
+	}
+	if r := move(map[string]any{"type": "waiting", "waiting_for": "Nino", "expected_on": "2026-12-20"}); r.Code != http.StatusNoContent {
+		t.Fatalf("move = %d %s", r.Code, r.Body)
+	}
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	if got, ok := x.gtd.moves[id].(gtd.Waiting); !ok || got.For != "Nino" || !got.ExpectedAt.Equal(time.Date(2026, 12, 20, 0, 0, 0, 0, tbilisi)) {
+		t.Fatalf("decision = %+v, want the local day of the user", got)
+	}
+	move(map[string]any{"type": "next"}).wantProblem(t, http.StatusUnprocessableEntity, "invalid_decision")
+	x.do("POST", "/api/v1/items/"+uuid.New().String()+"/move", x.token, map[string]any{"decision": map[string]any{"type": "someday"}}).
+		wantProblem(t, http.StatusConflict, "not_open")
+	x.do("POST", path+"/move", x.token, nil).wantProblem(t, http.StatusBadRequest, "bad_request")
+}
+
+func TestDecisions(t *testing.T) {
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	ctxID := uuid.New()
+	at := time.Date(2026, 12, 20, 14, 0, 0, 0, tbilisi)
+	cases := []struct {
+		json string
+		want gtd.Decision
+	}{
+		{`{"type":"inbox"}`, gtd.Inbox{}},
+		{`{"type":"trash"}`, gtd.Trash{}},
+		{`{"type":"note"}`, gtd.Note{}},
+		{`{"type":"someday"}`, gtd.Someday{}},
+		{`{"type":"done_now"}`, gtd.DoneNow{}},
+		{`{"type":"next","context_id":"` + ctxID.String() + `"}`, gtd.Next{ContextID: ctxID}},
+		{`{"type":"waiting","waiting_for":"Nino"}`, gtd.Waiting{For: "Nino"}},
+		{`{"type":"calendar","due_on":"2026-12-20","due_time":"14:00"}`, gtd.Calendar{DueAt: at}},
+		{`{"type":"calendar","due_on":"2026-12-20"}`, gtd.Calendar{DueAt: time.Date(2026, 12, 20, 0, 0, 0, 0, tbilisi), AllDay: true}},
+		{
+			`{"type":"project","outcome":"new kitchen","plan":"","first_step":{"content":"call","context_id":"` + ctxID.String() + `"}}`,
+			gtd.Project{Outcome: "new kitchen", FirstStep: "call", FirstContextID: ctxID},
+		},
+	}
+	for _, c := range cases {
+		var d decisionJSON
+		if err := json.Unmarshal([]byte(c.json), &d); err != nil {
+			t.Fatal(err)
+		}
+		got, err := d.decision(tbilisi)
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %+v, %v; want %+v", c.json, got, err, c.want)
+		}
+	}
+	for _, bad := range []string{
+		`{"type":"bogus"}`, `{"type":"waiting"}`, `{"type":"waiting","waiting_for":"Nino","expected_on":"20.12"}`,
+		`{"type":"calendar"}`, `{"type":"calendar","due_on":"2026-12-20","due_time":"25:00"}`, `{"type":"calendar","due_time":"10:00"}`,
+		`{"type":"project","outcome":"x"}`,
+	} {
+		var d decisionJSON
+		if err := json.Unmarshal([]byte(bad), &d); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.decision(tbilisi); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}

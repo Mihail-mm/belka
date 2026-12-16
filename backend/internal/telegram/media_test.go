@@ -96,7 +96,7 @@ func TestListShowsMediaButton(t *testing.T) {
 	x := newHarness(t)
 	x.registered()
 	x.gtd.put(gtd.ListSomeday, "plain", gtd.Entry{})
-	id := x.gtd.put(gtd.ListSomeday, "receipt", gtd.Entry{HasMedia: true})
+	id := x.gtd.put(gtd.ListSomeday, "receipt", gtd.Entry{Cover: &photo})
 	x.gtd.items[id].media = []gtd.Media{photo}
 
 	list := last(x.browse(viewSomeday))
@@ -180,8 +180,8 @@ func TestMediaMessageKeepsTheLargestPhoto(t *testing.T) {
 		t.Fatalf("mediaMessage = %+v (media %+v)", got, got.Media)
 	}
 
-	got = mediaMessage(&models.Message{ID: 6, Video: &models.Video{FileID: "clip"}})
-	if *got.Media != (gtd.Media{Kind: gtd.MediaVideo, FileID: "clip"}) {
+	got = mediaMessage(&models.Message{ID: 6, Video: &models.Video{FileID: "clip", Thumbnail: &models.PhotoSize{FileID: "clip-thumb"}}})
+	if *got.Media != (gtd.Media{Kind: gtd.MediaVideo, FileID: "clip", ThumbFileID: "clip-thumb"}) {
 		t.Fatalf("video media = %+v", got.Media)
 	}
 }

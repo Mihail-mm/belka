@@ -137,6 +137,13 @@ func (s *PGStore) DeleteAccount(ctx context.Context, userID, accountID uuid.UUID
 		); err != nil {
 			return fmt.Errorf("reset google sync of items: %w", err)
 		}
+		// The calendar stays in Google after a disconnect, so a pending deletion is moot.
+		if _, err := tx.Exec(ctx, `
+			UPDATE items SET google_event_id = NULL, google_calendar = NULL, google_push_at = NULL
+			WHERE user_id = $1 AND list <> 'calendar' AND google_calendar = 'belka'`, userID,
+		); err != nil {
+			return fmt.Errorf("forget events of items moved out of the calendar: %w", err)
+		}
 		return nil
 	})
 	return deleted, err
@@ -149,29 +156,33 @@ func (s *PGStore) ClaimPush(ctx context.Context) (PushJob, error) {
 		j          PushJob
 		telegramID string
 		locale     string
+		dueAt      *time.Time // NULL once the item left the calendar
 	)
 	err := s.pool.QueryRow(ctx, `
 		UPDATE items i SET google_push_at = now() + make_interval(secs => $1)
 		FROM google_accounts a, users u, user_identities ui
 		WHERE i.id = (
 		        SELECT i.id FROM items i JOIN google_accounts a ON a.user_id = i.user_id
-		        WHERE i.google_push_at <= now() AND i.list = 'calendar'
+		        WHERE i.google_push_at <= now() AND i.google_calendar = 'belka'
 		        ORDER BY i.google_push_at LIMIT 1
 		        FOR UPDATE OF i SKIP LOCKED)
 		  AND a.user_id = i.user_id AND u.id = i.user_id
 		  AND ui.user_id = i.user_id AND ui.provider = 'telegram'
 		RETURNING i.id, i.user_id, ui.external_id, u.locale, u.timezone,
-		          i.content, i.due_at, i.due_all_day, i.completed_at IS NOT NULL,
+		          i.content, i.due_at, i.due_all_day, i.completed_at IS NOT NULL, i.list <> 'calendar',
 		          i.google_push_attempts, i.updated_at, i.google_event_id, a.id, a.calendar_id, a.refresh_token`,
 		pushLease.Seconds(),
 	).Scan(&j.ItemID, &j.UserID, &telegramID, &locale, &j.Timezone,
-		&j.Content, &j.DueAt, &j.AllDay, &j.Completed,
+		&j.Content, &dueAt, &j.AllDay, &j.Completed, &j.Removed,
 		&j.Attempts, &j.Version, &j.EventID, &j.AccountID, &j.CalendarID, &j.SealedToken)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PushJob{}, ErrNoPushJob
 	}
 	if err != nil {
 		return PushJob{}, fmt.Errorf("claim google push: %w", err)
+	}
+	if dueAt != nil {
+		j.DueAt = *dueAt
 	}
 	j.TelegramID, err = strconv.ParseInt(telegramID, 10, 64)
 	if err != nil {
@@ -188,13 +199,16 @@ func (s *PGStore) ClaimPush(ctx context.Context) (PushJob, error) {
 const stillConnected = ` AND EXISTS (SELECT 1 FROM google_accounts a WHERE a.user_id = items.user_id AND a.id = $2)`
 
 // FinishPush implements PushQueue. An item changed during the push is due again.
+// An item whose event was deleted forgets it, unless it is back in the calendar.
 func (s *PGStore) FinishPush(ctx context.Context, j PushJob) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE items
 		SET google_push_at = CASE WHEN updated_at = $3 THEN NULL ELSE now() END,
 		    google_push_attempts = 0,
-		    google_synced_at = now()
-		WHERE id = $1`+stillConnected, j.ItemID, j.AccountID, j.Version)
+		    google_synced_at = now(),
+		    google_event_id = CASE WHEN $4 AND list <> 'calendar' THEN NULL ELSE google_event_id END,
+		    google_calendar = CASE WHEN $4 AND list <> 'calendar' THEN NULL ELSE google_calendar END
+		WHERE id = $1`+stillConnected, j.ItemID, j.AccountID, j.Version, j.Removed)
 	if err != nil {
 		return fmt.Errorf("finish google push: %w", err)
 	}

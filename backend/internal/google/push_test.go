@@ -55,6 +55,7 @@ type fakeEvents struct {
 	existing map[string]bool
 	puts     []Event  // PutEvent calls
 	renames  []string // RenameEvent calls that found the event: "ID summary"
+	deletes  []string // DeleteEvent calls
 }
 
 func (f *fakeEvents) PutEvent(_ context.Context, refreshToken, calendarID string, e Event) error {
@@ -77,6 +78,18 @@ func (f *fakeEvents) RenameEvent(_ context.Context, refreshToken, calendarID, ev
 	}
 	f.renames = append(f.renames, eventID+" "+summary)
 	return true, nil
+}
+
+func (f *fakeEvents) DeleteEvent(_ context.Context, refreshToken, calendarID, eventID string) error {
+	if refreshToken != "refresh-1" || calendarID != "belka-cal" {
+		return errors.New("wrong token or calendar")
+	}
+	if f.err != nil {
+		return f.err
+	}
+	f.deletes = append(f.deletes, eventID)
+	delete(f.existing, eventID)
+	return nil
 }
 
 type pushHarness struct {
@@ -171,6 +184,25 @@ func TestPushCompletedItem(t *testing.T) {
 	}
 	if len(h.queue.finished) != 3 {
 		t.Fatalf("finished = %v, want all items", h.queue.finished)
+	}
+}
+
+func TestPushDeletesTheEventOfAnItemMovedOutOfTheCalendar(t *testing.T) {
+	h := newPushHarness(t)
+	j := h.job()
+	j.Removed, j.DueAt = true, time.Time{}
+	h.events.existing[j.EventID] = true
+
+	h.run(t, j)
+
+	if len(h.events.deletes) != 1 || h.events.deletes[0] != j.EventID || h.events.existing[j.EventID] {
+		t.Fatalf("deletes = %v, want the item's event", h.events.deletes)
+	}
+	if len(h.events.puts) != 0 || len(h.events.renames) != 0 {
+		t.Fatalf("puts %v, renames %v: a removed item's event is only deleted", h.events.puts, h.events.renames)
+	}
+	if len(h.queue.finished) != 1 {
+		t.Fatalf("finished = %v", h.queue.finished)
 	}
 }
 
