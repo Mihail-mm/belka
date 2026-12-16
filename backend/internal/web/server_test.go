@@ -387,7 +387,7 @@ func TestItemChanges(t *testing.T) {
 func TestDecisions(t *testing.T) {
 	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
 	ctxID := uuid.New()
-	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	at := time.Date(2026, 12, 20, 14, 0, 0, 0, tbilisi)
 	cases := []struct {
 		json string
 		want gtd.Decision
@@ -399,7 +399,7 @@ func TestDecisions(t *testing.T) {
 		{`{"type":"done_now"}`, gtd.DoneNow{}},
 		{`{"type":"next","context_id":"` + ctxID.String() + `"}`, gtd.Next{ContextID: ctxID}},
 		{`{"type":"waiting","waiting_for":"Nino"}`, gtd.Waiting{For: "Nino"}},
-		{`{"type":"calendar","due_at":"2026-12-20T10:00:00Z"}`, gtd.Calendar{DueAt: at}},
+		{`{"type":"calendar","due_on":"2026-12-20","due_time":"14:00"}`, gtd.Calendar{DueAt: at}},
 		{`{"type":"calendar","due_on":"2026-12-20"}`, gtd.Calendar{DueAt: time.Date(2026, 12, 20, 0, 0, 0, 0, tbilisi), AllDay: true}},
 		{
 			`{"type":"project","outcome":"new kitchen","plan":"","first_step":{"content":"call","context_id":"` + ctxID.String() + `"}}`,
@@ -418,7 +418,7 @@ func TestDecisions(t *testing.T) {
 	}
 	for _, bad := range []string{
 		`{"type":"bogus"}`, `{"type":"waiting"}`, `{"type":"waiting","waiting_for":"Nino","expected_on":"20.12"}`,
-		`{"type":"calendar"}`, `{"type":"calendar","due_on":"2026-12-20","due_at":"2026-12-20T10:00:00Z"}`,
+		`{"type":"calendar"}`, `{"type":"calendar","due_on":"2026-12-20","due_time":"25:00"}`, `{"type":"calendar","due_time":"10:00"}`,
 		`{"type":"project","outcome":"x"}`,
 	} {
 		var d decisionJSON

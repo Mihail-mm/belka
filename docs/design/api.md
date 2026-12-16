@@ -57,7 +57,7 @@
 | POST | `/api/v1/items` | `{ content }` | `201 { id }` in the Inbox |
 | PATCH | `/api/v1/items/{id}` | `{ notes }` | `204` |
 | POST | `/api/v1/items/{id}/complete` | — | `204`; next, waiting and calendar items (others: move `done_now`) |
-| POST | `/api/v1/items/{id}/move` | `{ decision }`: `Decision` below plus `{"type":"inbox"}`; days as `expected_on` / `due_on` (`YYYY-MM-DD`, the user's local day), a timed calendar item as `due_at` | `204`; `409 not_open` / `read_only` / `context_not_found`, `422 invalid_decision` |
+| POST | `/api/v1/items/{id}/move` | `{ decision }`: `Decision` below plus `{"type":"inbox"}`; days as `expected_on` / `due_on` (`YYYY-MM-DD`), a calendar item's time as `due_time` (`HH:MM`, none = all day), all in the user's timezone | `204`; `409 not_open` / `read_only` / `context_not_found`, `422 invalid_decision` |
 | POST | `/api/v1/items/{id}/send-media` | — | `204`; the bot sends the item's media to the user's chat |
 | GET | `/api/v1/media/{user}/{item}/{n}?exp&sig[&thumb=1]` | — (signed link, 1 h) | the file from Telegram; `Range` passes through; `413 file_too_large` over the Bot API's 20 MB |
 

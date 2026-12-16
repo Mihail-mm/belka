@@ -1,6 +1,6 @@
-# Public HTTPS for both bots. Only the board's API, Google's OAuth redirects and the two
-# pages Google requires for the consent screen (home page, privacy policy) are exposed;
-# the health endpoints and everything else stay on localhost.
+# Public HTTPS for both bots. Only the board (its app and API), Google's OAuth redirects
+# and the two pages Google requires for the consent screen (home page, privacy policy)
+# are exposed; the health endpoints and everything else stay on localhost.
 (pages) {
 	handle / {
 		root * /srv
@@ -18,7 +18,8 @@
 	handle /oauth/google/* {
 		reverse_proxy 127.0.0.1:8080
 	}
-	handle /api/* {
+	@board path /app /app/* /api/*
+	handle @board {
 		reverse_proxy 127.0.0.1:8080
 	}
 	import pages
@@ -31,7 +32,8 @@
 	handle /oauth/google/* {
 		reverse_proxy 127.0.0.1:8081
 	}
-	handle /api/* {
+	@board path /app /app/* /api/*
+	handle @board {
 		reverse_proxy 127.0.0.1:8081
 	}
 	import pages

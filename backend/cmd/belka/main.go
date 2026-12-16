@@ -105,6 +105,14 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	api.Routes(opsHandler)
+	if cfg.WebDir != "" {
+		app, err := web.App(cfg.WebDir)
+		if err != nil {
+			return err
+		}
+		opsHandler.Handle("GET /app/", app)
+		opsHandler.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
+	}
 	if googleService != nil {
 		opsHandler.Handle("GET "+google.CallbackPath, google.NewCallbackHandler(googleService, tgBot, logger))
 	}

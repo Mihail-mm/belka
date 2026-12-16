@@ -24,6 +24,8 @@ type Config struct {
 	// WebURL is the board's public HTTPS address, e.g. https://belka.example.com/app/.
 	// Optional: when set, the bot's menu button opens the board as a Mini App.
 	WebURL string
+	// WebDir holds the board's built app, served at /app/. Optional: the image sets it.
+	WebDir string
 }
 
 // Google is the Google Calendar configuration.
@@ -44,6 +46,7 @@ func Load() (Config, error) {
 		HTTPAddr:      os.Getenv("BELKA_HTTP_ADDR"),
 		OpenAIAPIKey:  os.Getenv("BELKA_OPENAI_API_KEY"),
 		WebURL:        os.Getenv("BELKA_WEB_URL"),
+		WebDir:        os.Getenv("BELKA_WEB_DIR"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("BELKA_DATABASE_URL is required")

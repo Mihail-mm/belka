@@ -1,0 +1,116 @@
+// The board's HTTP API (docs/design/api.md, "Board").
+
+export type ListName = "inbox" | "next" | "waiting" | "calendar" | "someday" | "notes";
+
+export interface Media {
+  kind: "photo" | "video";
+  url: string;
+  thumb_url: string | null;
+}
+
+export interface Card {
+  id: string;
+  content: string;
+  context_name?: string;
+  project_title?: string;
+  due_at: string | null;
+  due_all_day: boolean;
+  read_only: boolean;
+  waiting_for?: string;
+  waiting_since: string | null;
+  waiting_expected_at: string | null;
+  has_notes: boolean;
+  cover: Media | null;
+}
+
+export interface Project {
+  id: string;
+  title: string;
+  next_actions: number;
+}
+
+export interface Context {
+  id: string;
+  name: string;
+}
+
+export interface Board {
+  lists: Record<ListName, { cards: Card[]; more: boolean }>;
+  projects: Project[];
+  contexts: Context[];
+}
+
+export interface Item {
+  id: string;
+  list: ListName | "trash";
+  content: string;
+  done: boolean;
+  notes: string;
+  forward_from: string;
+  forward_url: string;
+  media: Media[];
+}
+
+export interface Me {
+  locale: "ru" | "en";
+  timezone: string;
+}
+
+// Decision is where a card goes; days and times are the user's local ones.
+export type Decision =
+  | { type: "inbox" | "trash" | "note" | "someday" | "done_now" }
+  | { type: "next"; context_id: string }
+  | { type: "waiting"; waiting_for: string; expected_on?: string }
+  | { type: "calendar"; due_on: string; due_time?: string }
+  | { type: "project"; outcome: string; plan: string; first_step: { content: string; context_id: string } };
+
+// ApiError carries the stable code of an RFC 9457 problem.
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const tokenKey = "belka.token";
+
+export const session = {
+  token: (): string | null => localStorage.getItem(tokenKey),
+  save: (token: string) => localStorage.setItem(tokenKey, token),
+  clear: () => localStorage.removeItem(tokenKey),
+};
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  const token = session.token();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const resp = await fetch(`/api/v1${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!resp.ok) {
+    const problem = await resp.json().catch(() => ({ code: "internal", title: resp.statusText }));
+    throw new ApiError(resp.status, problem.code, problem.title);
+  }
+  return resp.status === 204 ? (undefined as T) : resp.json();
+}
+
+export const api = {
+  config: () => call<{ bot_username: string }>("GET", "/config"),
+  signInWebApp: (initData: string) => call<{ token: string }>("POST", "/auth/webapp", { init_data: initData }),
+  signInWidget: (user: Record<string, unknown>) => call<{ token: string }>("POST", "/auth/widget", user),
+  signOut: () => call<void>("POST", "/auth/logout"),
+  me: () => call<Me>("GET", "/me"),
+  board: () => call<Board>("GET", "/board"),
+  item: (id: string) => call<Item>("GET", `/items/${id}`),
+  add: (content: string) => call<{ id: string }>("POST", "/items", { content }),
+  setNotes: (id: string, notes: string) => call<void>("PATCH", `/items/${id}`, { notes }),
+  complete: (id: string) => call<void>("POST", `/items/${id}/complete`),
+  move: (id: string, decision: Decision) => call<void>("POST", `/items/${id}/move`, { decision }),
+  sendMedia: (id: string) => call<void>("POST", `/items/${id}/send-media`),
+};

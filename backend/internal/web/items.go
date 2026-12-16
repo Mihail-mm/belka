@@ -122,17 +122,17 @@ func (s *Server) sendMedia(w http.ResponseWriter, r *http.Request, sess Session)
 //	{"type": "inbox" | "trash" | "note" | "someday" | "done_now"}
 //	{"type": "next", "context_id": "…"}
 //	{"type": "waiting", "waiting_for": "Nino", "expected_on": "2026-12-20"}   expected_on is optional
-//	{"type": "calendar", "due_at": "2026-12-20T10:00:00Z"} or {"type": "calendar", "due_on": "2026-12-20"}
+//	{"type": "calendar", "due_on": "2026-12-20", "due_time": "10:00"}           without due_time: all day
 //	{"type": "project", "outcome": "…", "plan": "…", "first_step": {"content": "…", "context_id": "…"}}
 //
-// Days are the user's local days.
+// Days and times are the user's local ones: the board need not know timezone rules.
 type decisionJSON struct {
 	Type       string    `json:"type"`
 	ContextID  uuid.UUID `json:"context_id"`
 	WaitingFor string    `json:"waiting_for"`
 	ExpectedOn string    `json:"expected_on"`
-	DueAt      time.Time `json:"due_at"`
 	DueOn      string    `json:"due_on"`
+	DueTime    string    `json:"due_time"`
 	Outcome    string    `json:"outcome"`
 	Plan       string    `json:"plan"`
 	FirstStep  struct {
@@ -188,16 +188,16 @@ func (d decisionJSON) waiting(loc *time.Location) (gtd.Decision, error) {
 }
 
 func (d decisionJSON) calendar(loc *time.Location) (gtd.Decision, error) {
-	switch {
-	case d.DueOn != "" && d.DueAt.IsZero():
+	if d.DueTime == "" {
 		day, err := time.ParseInLocation(time.DateOnly, d.DueOn, loc)
 		if err != nil {
 			return nil, errors.New("due_on must be a date like 2026-12-20")
 		}
 		return gtd.Calendar{DueAt: day, AllDay: true}, nil
-	case d.DueOn == "" && !d.DueAt.IsZero():
-		return gtd.Calendar{DueAt: d.DueAt}, nil
-	default:
-		return nil, errors.New("exactly one of due_at and due_on is required")
 	}
+	at, err := time.ParseInLocation(time.DateOnly+" 15:04", d.DueOn+" "+d.DueTime, loc)
+	if err != nil {
+		return nil, errors.New("due_on and due_time must be like 2026-12-20 and 10:00")
+	}
+	return gtd.Calendar{DueAt: at}, nil
 }

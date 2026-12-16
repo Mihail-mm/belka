@@ -280,6 +280,25 @@ account. Repeat steps 1–3 for each environment.
      without ✓ and get reminders; they disappear once past, when deleted in Google,
      or on disconnect.
 
+## Web board
+
+Each image carries the board (`web/`, built into `/web` and served at `/app/`) and its
+API (`/api/v1`); Caddy proxies both. In Telegram the board opens from the bot's menu
+button as a Mini App and signs in by itself; in a browser it signs in with the Telegram
+Login Widget. Only users who pressed Start in the bot can sign in.
+
+1. Install the Caddyfile and Compose files of this version once (`sudo bash
+   deploy/install-host.sh`, and `sudo bash deploy/install-staging-host.sh` for staging):
+   they add `/app` and `/api` to Caddy and pass `BELKA_WEB_URL`.
+2. Set the board's address: `BELKA_WEB_URL=https://BELKA_DOMAIN/app/` in
+   `/etc/belka/runtime.env`, `STAGING_WEB_URL=https://BELKA_STAGING_DOMAIN/app/` in
+   `/etc/belka/staging.env`. At startup the bot points its menu button there.
+3. For the browser sign-in, tell each bot its domain: in @BotFather `/setdomain`, pick
+   the bot, send `BELKA_DOMAIN` (production) or `BELKA_STAGING_DOMAIN` (staging bot).
+   Without it the Login Widget answers "Bot domain invalid".
+4. Deploy and open the bot: the menu button «Belka» opens the board. In a browser open
+   `https://BELKA_DOMAIN/app/`.
+
 ## Voice capture
 
 Voice messages are transcribed with OpenAI when an API key is set; without it the bot
