@@ -1,0 +1,203 @@
+package web
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Mihail-mm/belka/backend/internal/gtd"
+)
+
+// addItem captures {"content": "..."} into the Inbox, as a text message to the bot does.
+func (s *Server) addItem(w http.ResponseWriter, r *http.Request, sess Session) {
+	var body struct {
+		Content string `json:"content"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	id, err := s.gtd.CaptureText(r.Context(), sess.User.ID, body.Content)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]uuid.UUID{"id": id})
+}
+
+// editItem replaces the notes: {"notes": "..."}.
+func (s *Server) editItem(w http.ResponseWriter, r *http.Request, sess Session) {
+	id, ok := itemID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Notes *string `json:"notes"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Notes == nil {
+		problem(w, http.StatusUnprocessableEntity, "invalid_request", "Only notes can be changed.")
+		return
+	}
+	if err := s.gtd.SetNotes(r.Context(), sess.User.ID, id, *body.Notes); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// completeItem marks a next action, waiting-for or calendar item done; other lists
+// are done with the move "done_now".
+func (s *Server) completeItem(w http.ResponseWriter, r *http.Request, sess Session) {
+	id, ok := itemID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.gtd.Complete(r.Context(), sess.User.ID, id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// moveItem puts an item into another list: {"decision": {...}}, see decisionJSON.
+func (s *Server) moveItem(w http.ResponseWriter, r *http.Request, sess Session) {
+	id, ok := itemID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Decision decisionJSON `json:"decision"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	loc, err := time.LoadLocation(sess.User.Timezone)
+	if err != nil {
+		s.fail(w, r, fmt.Errorf("load timezone %q: %w", sess.User.Timezone, err))
+		return
+	}
+	d, err := body.Decision.decision(loc)
+	if err != nil {
+		problem(w, http.StatusUnprocessableEntity, "invalid_decision", err.Error())
+		return
+	}
+	if err := s.gtd.Move(r.Context(), sess.User.ID, id, d); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// sendMedia asks the bot to send the item's photos and videos to the user's chat:
+// the way to watch a video too large for the board.
+func (s *Server) sendMedia(w http.ResponseWriter, r *http.Request, sess Session) {
+	id, ok := itemID(w, r)
+	if !ok {
+		return
+	}
+	media, err := s.gtd.Media(r.Context(), sess.User.ID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if len(media) == 0 {
+		problem(w, http.StatusNotFound, "not_found", "The item has no media.")
+		return
+	}
+	if err := s.telegram.SendMedia(r.Context(), sess.TelegramID, media); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// decisionJSON is where a card is moved, a union on "type" (docs/design/api.md):
+//
+//	{"type": "inbox" | "trash" | "note" | "someday" | "done_now"}
+//	{"type": "next", "context_id": "…"}
+//	{"type": "waiting", "waiting_for": "Nino", "expected_on": "2026-12-20"}   expected_on is optional
+//	{"type": "calendar", "due_at": "2026-12-20T10:00:00Z"} or {"type": "calendar", "due_on": "2026-12-20"}
+//	{"type": "project", "outcome": "…", "plan": "…", "first_step": {"content": "…", "context_id": "…"}}
+//
+// Days are the user's local days.
+type decisionJSON struct {
+	Type       string    `json:"type"`
+	ContextID  uuid.UUID `json:"context_id"`
+	WaitingFor string    `json:"waiting_for"`
+	ExpectedOn string    `json:"expected_on"`
+	DueAt      time.Time `json:"due_at"`
+	DueOn      string    `json:"due_on"`
+	Outcome    string    `json:"outcome"`
+	Plan       string    `json:"plan"`
+	FirstStep  struct {
+		Content   string    `json:"content"`
+		ContextID uuid.UUID `json:"context_id"`
+	} `json:"first_step"`
+}
+
+func (d decisionJSON) decision(loc *time.Location) (gtd.Decision, error) {
+	switch d.Type {
+	case "inbox":
+		return gtd.Inbox{}, nil
+	case "trash":
+		return gtd.Trash{}, nil
+	case "note":
+		return gtd.Note{}, nil
+	case "someday":
+		return gtd.Someday{}, nil
+	case "done_now":
+		return gtd.DoneNow{}, nil
+	case "next":
+		if d.ContextID == uuid.Nil {
+			return nil, errors.New("context_id is required")
+		}
+		return gtd.Next{ContextID: d.ContextID}, nil
+	case "waiting":
+		return d.waiting(loc)
+	case "calendar":
+		return d.calendar(loc)
+	case "project":
+		if strings.TrimSpace(d.Outcome) == "" || strings.TrimSpace(d.FirstStep.Content) == "" || d.FirstStep.ContextID == uuid.Nil {
+			return nil, errors.New("outcome and first_step with content and context_id are required")
+		}
+		return gtd.Project{Outcome: d.Outcome, Plan: d.Plan, FirstStep: d.FirstStep.Content, FirstContextID: d.FirstStep.ContextID}, nil
+	default:
+		return nil, fmt.Errorf("unknown decision type %q", d.Type)
+	}
+}
+
+func (d decisionJSON) waiting(loc *time.Location) (gtd.Decision, error) {
+	if strings.TrimSpace(d.WaitingFor) == "" {
+		return nil, errors.New("waiting_for is required")
+	}
+	w := gtd.Waiting{For: d.WaitingFor}
+	if d.ExpectedOn != "" {
+		day, err := time.ParseInLocation(time.DateOnly, d.ExpectedOn, loc)
+		if err != nil {
+			return nil, errors.New("expected_on must be a date like 2026-12-20")
+		}
+		w.ExpectedAt = day
+	}
+	return w, nil
+}
+
+func (d decisionJSON) calendar(loc *time.Location) (gtd.Decision, error) {
+	switch {
+	case d.DueOn != "" && d.DueAt.IsZero():
+		day, err := time.ParseInLocation(time.DateOnly, d.DueOn, loc)
+		if err != nil {
+			return nil, errors.New("due_on must be a date like 2026-12-20")
+		}
+		return gtd.Calendar{DueAt: day, AllDay: true}, nil
+	case d.DueOn == "" && !d.DueAt.IsZero():
+		return gtd.Calendar{DueAt: d.DueAt}, nil
+	default:
+		return nil, errors.New("exactly one of due_at and due_on is required")
+	}
+}

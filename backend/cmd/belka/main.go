@@ -23,6 +23,7 @@ import (
 	"github.com/Mihail-mm/belka/backend/internal/settings"
 	"github.com/Mihail-mm/belka/backend/internal/telegram"
 	"github.com/Mihail-mm/belka/backend/internal/voice"
+	"github.com/Mihail-mm/belka/backend/internal/web"
 )
 
 func main() {
@@ -78,8 +79,9 @@ func run(logger *slog.Logger) error {
 		googleService = google.NewService(googleClient, googleStore, tokenCipher)
 		calendar = googleService
 	}
+	users := identity.NewService(pool, sched)
 	handlers := telegram.NewHandlers(
-		identity.NewService(pool, sched),
+		users,
 		gtdService,
 		settings.NewService(pool, sched),
 		telegram.NewPGDialogs(pool),
@@ -91,7 +93,18 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	if cfg.WebURL != "" {
+		if err := tgBot.SetBoardButton(ctx, cfg.WebURL); err != nil {
+			return err
+		}
+	}
+
 	opsHandler := ops.NewHandler()
+	api, err := web.NewServer(users, web.NewPGSessions(pool), gtdService, tgBot, cfg.TelegramToken, tgBot.Username(), logger)
+	if err != nil {
+		return err
+	}
+	api.Routes(opsHandler)
 	if googleService != nil {
 		opsHandler.Handle("GET "+google.CallbackPath, google.NewCallbackHandler(googleService, tgBot, logger))
 	}
