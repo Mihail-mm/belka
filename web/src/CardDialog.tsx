@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, type Item, type Media } from "./api";
 import type { Placed } from "./Board";
+import { dayPassed, formatDay, formatDue, isOverdue } from "./dates";
 import { useEnv } from "./env";
 import { columns, type Column } from "./moves";
 
@@ -41,6 +42,10 @@ export function CardDialog({ placed, onClose, onMove, onComplete, onError }: Pro
           ×
         </button>
         <h2 className="title">{placed.card.content || "…"}</h2>
+        <section>
+          <h3>{t.props.title}</h3>
+          <Properties placed={placed} item={item} />
+        </section>
         {item && item.media.length > 0 && (
           <div className="gallery">
             {item.media.map((m) => (
@@ -49,29 +54,19 @@ export function CardDialog({ placed, onClose, onMove, onComplete, onError }: Pro
           </div>
         )}
         {sent && <p className="muted">{t.sentToTelegram}</p>}
-        {item?.forward_from && (
-          <p className="forward">
-            ↪ {t.forwardedFrom} {item.forward_from}
-            {item.forward_url && (
-              <>
-                {" · "}
-                <a href={item.forward_url} target="_blank" rel="noreferrer">
-                  {item.forward_url}
-                </a>
-              </>
-            )}
-          </p>
-        )}
-        <label className="notes">
-          {t.notes} {notes !== savedNotes ? "" : savedNotes && <span className="muted">· {t.saved}</span>}
+        <section className="notes">
+          <h3>
+            {t.notes} {notes !== savedNotes ? "" : savedNotes && <span className="muted">· {t.saved}</span>}
+          </h3>
           <textarea
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             onBlur={saveNotes}
             placeholder={t.notesPlaceholder}
-            rows={5}
+            aria-label={t.notes}
+            rows={6}
           />
-        </label>
+        </section>
         {!placed.card.read_only && (
           <>
             <div className="move-to">
@@ -90,6 +85,58 @@ export function CardDialog({ placed, onClose, onMove, onComplete, onError }: Pro
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+// Properties lists what the card is filed under, one row per field that is set.
+function Properties({ placed: { card, list }, item }: { placed: Placed; item: Item | null }) {
+  const { t, locale, tz } = useEnv();
+  const now = new Date();
+  const day = (iso: string) => formatDay(new Date(iso), locale, tz, now);
+  const overdue = isOverdue(card, tz, now);
+  const late = dayPassed(card.waiting_expected_at, tz, now);
+  return (
+    <dl className="props">
+      <Property icon="≡" label={t.props.list} value={t.columns[list][0]} />
+      {card.context_name && <Property icon="@" label={t.props.context} value={card.context_name} />}
+      {card.project_title && <Property icon="◈" label={t.props.project} value={card.project_title} />}
+      {card.due_at && (
+        <Property icon="▦" label={t.props.due} warn={overdue} value={`${overdue ? "⚠ " : ""}${formatDue(card, locale, tz, now)}`} />
+      )}
+      {card.waiting_for && <Property icon="⧖" label={t.props.waitingFor} value={card.waiting_for} />}
+      {card.waiting_since && <Property icon="◷" label={t.props.waitingSince} value={day(card.waiting_since)} />}
+      {card.waiting_expected_at && (
+        <Property icon="◷" label={t.props.expected} warn={late} value={`${late ? "⚠ " : ""}${day(card.waiting_expected_at)}`} />
+      )}
+      {card.read_only && <Property icon="↪" label={t.props.source} value={t.readOnly} />}
+      {item?.forward_from && (
+        <Property
+          icon="↪"
+          label={t.props.source}
+          value={
+            item.forward_url ? (
+              <a href={item.forward_url} target="_blank" rel="noreferrer">
+                {item.forward_from}
+              </a>
+            ) : (
+              item.forward_from
+            )
+          }
+        />
+      )}
+    </dl>
+  );
+}
+
+function Property({ icon, label, value, warn }: { icon: string; label: string; value: ReactNode; warn?: boolean }) {
+  return (
+    <div className="prop">
+      <dt>
+        <span className="prop-icon">{icon}</span>
+        {label}
+      </dt>
+      <dd className={warn ? "warn" : undefined}>{value}</dd>
     </div>
   );
 }
