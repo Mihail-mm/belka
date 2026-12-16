@@ -53,8 +53,8 @@ func (q *fakePushQueue) DeleteAccount(_ context.Context, userID, accountID uuid.
 type fakeEvents struct {
 	err      error
 	existing map[string]bool
-	puts     []Event // PutEvent calls
-	updates  []Event // UpdateEvent calls that found the event
+	puts     []Event  // PutEvent calls
+	renames  []string // RenameEvent calls that found the event: "ID summary"
 }
 
 func (f *fakeEvents) PutEvent(_ context.Context, refreshToken, calendarID string, e Event) error {
@@ -68,14 +68,14 @@ func (f *fakeEvents) PutEvent(_ context.Context, refreshToken, calendarID string
 	return f.err
 }
 
-func (f *fakeEvents) UpdateEvent(_ context.Context, refreshToken, calendarID string, e Event) (bool, error) {
+func (f *fakeEvents) RenameEvent(_ context.Context, refreshToken, calendarID, eventID, summary string) (bool, error) {
 	if refreshToken != "refresh-1" || calendarID != "belka-cal" {
 		return false, errors.New("wrong token or calendar")
 	}
-	if f.err != nil || !f.existing[e.ID] {
+	if f.err != nil || !f.existing[eventID] {
 		return false, f.err
 	}
-	f.updates = append(f.updates, e)
+	f.renames = append(f.renames, eventID+" "+summary)
 	return true, nil
 }
 
@@ -116,9 +116,10 @@ func newPushHarness(t *testing.T) *pushHarness {
 
 // job is an open timed item of the harness's user.
 func (h *pushHarness) job() PushJob {
+	itemID := uuid.New()
 	return PushJob{
-		ItemID: uuid.New(), UserID: h.user, TelegramID: 42, Locale: i18n.EN, Timezone: "Asia/Tbilisi",
-		Content: "dentist", DueAt: h.now.Add(24 * time.Hour),
+		ItemID: itemID, UserID: h.user, TelegramID: 42, Locale: i18n.EN, Timezone: "Asia/Tbilisi",
+		Content: "dentist", DueAt: h.now.Add(24 * time.Hour), EventID: strings.ReplaceAll(itemID.String(), "-", ""),
 		AccountID: h.account, CalendarID: "belka-cal", SealedToken: h.sealed,
 	}
 }
@@ -138,7 +139,7 @@ func TestPushOpenItem(t *testing.T) {
 		t.Fatalf("puts = %v, want one", h.events.puts)
 	}
 	e := h.events.puts[0]
-	if e.ID != EventID(j.ItemID) || e.Summary != "dentist" || !e.Start.Equal(j.DueAt) || e.AllDay || e.Location.String() != "Asia/Tbilisi" {
+	if e.ID != j.EventID || e.Summary != "dentist" || !e.Start.Equal(j.DueAt) || e.AllDay || e.Location.String() != "Asia/Tbilisi" {
 		t.Fatalf("event = %+v", e)
 	}
 	if len(h.queue.finished) != 1 || h.queue.finished[0] != j.ItemID {
@@ -151,20 +152,25 @@ func TestPushCompletedItem(t *testing.T) {
 	pushed := h.job()
 	pushed.Completed = true
 	// Google has its event, even if the push that made it lost its reply.
-	h.events.existing[EventID(pushed.ItemID)] = true
+	h.events.existing[pushed.EventID] = true
+	fromGoogle := h.job()
+	fromGoogle.Completed = true
+	fromGoogle.EventID = "made_in_google_20261216T090000Z" // an event the user created in Google
+	h.events.existing[fromGoogle.EventID] = true
 	never := h.job()
 	never.Completed = true // done before it ever reached Google
 
-	h.run(t, pushed, never)
+	h.run(t, pushed, fromGoogle, never)
 
 	if len(h.events.puts) != 0 {
-		t.Fatalf("puts = %+v: a completed item must not create an event", h.events.puts)
+		t.Fatalf("puts = %+v: a completed item must not create or overwrite an event", h.events.puts)
 	}
-	if len(h.events.updates) != 1 || h.events.updates[0].ID != EventID(pushed.ItemID) || h.events.updates[0].Summary != "✓ dentist" {
-		t.Fatalf("updates = %+v, want the pushed item marked done", h.events.updates)
+	want := []string{pushed.EventID + " ✓ dentist", fromGoogle.EventID + " ✓ dentist"}
+	if strings.Join(h.events.renames, "|") != strings.Join(want, "|") {
+		t.Fatalf("renames = %q, want %q", h.events.renames, want)
 	}
-	if len(h.queue.finished) != 2 {
-		t.Fatalf("finished = %v, want both items", h.queue.finished)
+	if len(h.queue.finished) != 3 {
+		t.Fatalf("finished = %v, want all items", h.queue.finished)
 	}
 }
 

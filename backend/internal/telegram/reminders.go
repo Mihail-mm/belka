@@ -49,19 +49,21 @@ func dailyNudge(r scheduler.Reminder) Reply {
 
 // reminderMessage renders a due calendar item with a done button. The button is the
 // calendar's "✓": pressing it completes the item and shows the calendar in its place.
+// A read-only Google event gets no button.
 func reminderMessage(r scheduler.Reminder, now time.Time) (Reply, error) {
 	loc, err := time.LoadLocation(r.Timezone)
 	if err != nil {
 		return Reply{}, fmt.Errorf("load timezone %q: %w", r.Timezone, err)
 	}
 	when := formatDate(r.DueAt, !r.DueAllDay, now, loc)
-	return Reply{
-		Text: fmt.Sprintf(i18n.T(r.Locale, i18n.ReminderDue), when, shown(r.ItemContent)),
-		Keyboard: [][]Button{{{
+	reply := Reply{Text: fmt.Sprintf(i18n.T(r.Locale, i18n.ReminderDue), when, shown(r.ItemContent))}
+	if !r.ReadOnly {
+		reply.Keyboard = [][]Button{{{
 			Text: i18n.T(r.Locale, i18n.DoneButton),
 			Data: donePrefix + string(viewCalendar) + ":0:" + encodeID(r.ItemID),
-		}}},
-	}, nil
+		}}}
+	}
+	return reply, nil
 }
 
 // Notify sends a reminder; it implements scheduler.Notifier.

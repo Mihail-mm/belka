@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 )
 
@@ -36,17 +35,23 @@ const timedEventLength = 30 * time.Minute
 
 // Event is a Belka calendar item as a Google event.
 type Event struct {
-	ID       string // see EventID
+	// ID is the item's google_event_id: for an item made in Belka its UUID without
+	// dashes, which fits Google's base32hex alphabet. It is fixed, so pushing an item
+	// twice cannot duplicate it.
+	ID       string
 	Summary  string
 	Start    time.Time
 	AllDay   bool           // Start's date in Location is the day
 	Location *time.Location // the user's timezone
 }
 
-// EventID is the Google event ID of a Belka item: its UUID without dashes, which fits
-// Google's base32hex alphabet. It is fixed, so pushing an item twice cannot duplicate it.
-func EventID(itemID uuid.UUID) string {
-	return strings.ReplaceAll(itemID.String(), "-", "")
+// RemoteEvent is an event read from Google. An all-day event starts at the local
+// midnight of its day in the user's timezone, as Belka keeps all-day items.
+type RemoteEvent struct {
+	ID      string
+	Summary string
+	Start   time.Time
+	AllDay  bool
 }
 
 // Client talks to Google's OAuth and Calendar APIs.
@@ -152,15 +157,15 @@ func (c *Client) DeleteCalendar(ctx context.Context, refreshToken, calendarID st
 // PutEvent writes the event to the calendar: it replaces the event with e.ID, or
 // creates it. Returns ErrAccessLost if the token was revoked or the calendar is gone.
 func (c *Client) PutEvent(ctx context.Context, refreshToken, calendarID string, e Event) error {
-	found, err := c.UpdateEvent(ctx, refreshToken, calendarID, e)
-	if err != nil || found {
-		return err
-	}
 	body, err := json.Marshal(eventBody(e))
 	if err != nil {
 		return err
 	}
-	status, err := c.send(ctx, refreshToken, http.MethodPost, c.eventsURL(calendarID), body)
+	status, err := c.send(ctx, refreshToken, http.MethodPut, c.eventURL(calendarID, e.ID), body)
+	if err != nil || status != http.StatusNotFound {
+		return err
+	}
+	status, err = c.send(ctx, refreshToken, http.MethodPost, c.eventsURL(calendarID), body)
 	if err != nil {
 		return err
 	}
@@ -170,21 +175,116 @@ func (c *Client) PutEvent(ctx context.Context, refreshToken, calendarID string, 
 	return nil
 }
 
-// UpdateEvent replaces the event with e.ID; found is false if there is no such event.
-func (c *Client) UpdateEvent(ctx context.Context, refreshToken, calendarID string, e Event) (bool, error) {
-	body, err := json.Marshal(eventBody(e))
+// RenameEvent changes only the event's title, keeping whatever else the user set in
+// Google; found is false if there is no such event.
+func (c *Client) RenameEvent(ctx context.Context, refreshToken, calendarID, eventID, summary string) (bool, error) {
+	body, err := json.Marshal(map[string]string{"summary": summary})
 	if err != nil {
 		return false, err
 	}
-	status, err := c.send(ctx, refreshToken, http.MethodPut, c.eventsURL(calendarID)+"/"+url.PathEscape(e.ID), body)
+	status, err := c.send(ctx, refreshToken, http.MethodPatch, c.eventURL(calendarID, eventID), body)
 	if err != nil {
 		return false, err
 	}
 	return status != http.StatusNotFound, nil
 }
 
+// ListEvents returns the events of a calendar ("primary" is the user's main one) that
+// overlap from–to, a recurring event as its single instances. Cancelled events,
+// declined invitations and special events (birthdays, out of office, …) are left out.
+// Returns ErrAccessLost if the token was revoked or the calendar is gone.
+func (c *Client) ListEvents(ctx context.Context, refreshToken, calendarID string, from, to time.Time, loc *time.Location) ([]RemoteEvent, error) {
+	query := url.Values{
+		"singleEvents": {"true"},
+		"eventTypes":   {"default"},
+		"timeMin":      {from.Format(time.RFC3339)},
+		"timeMax":      {to.Format(time.RFC3339)},
+		"maxResults":   {"2500"},
+	}
+	var events []RemoteEvent
+	for {
+		var page struct {
+			Items         []apiEvent `json:"items"`
+			NextPageToken string     `json:"nextPageToken"`
+		}
+		found, err := c.get(ctx, refreshToken, c.eventsURL(calendarID)+"?"+query.Encode(), &page)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("calendar %s: %w", calendarID, ErrAccessLost)
+		}
+		for _, e := range page.Items {
+			re, ok, err := e.remote(loc)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				events = append(events, re)
+			}
+		}
+		if page.NextPageToken == "" {
+			return events, nil
+		}
+		query.Set("pageToken", page.NextPageToken)
+	}
+}
+
+// GetEvent returns one event; found is false if it was deleted or the user declined it.
+func (c *Client) GetEvent(ctx context.Context, refreshToken, calendarID, eventID string, loc *time.Location) (RemoteEvent, bool, error) {
+	var e apiEvent
+	found, err := c.get(ctx, refreshToken, c.eventURL(calendarID, eventID), &e)
+	if err != nil || !found {
+		return RemoteEvent{}, false, err
+	}
+	return e.remote(loc)
+}
+
+// apiEvent is the part of Google's event resource Belka reads.
+type apiEvent struct {
+	ID      string `json:"id"`
+	Status  string `json:"status"`
+	Summary string `json:"summary"`
+	Start   struct {
+		Date     string `json:"date"`
+		DateTime string `json:"dateTime"`
+	} `json:"start"`
+	Attendees []struct {
+		Self           bool   `json:"self"`
+		ResponseStatus string `json:"responseStatus"`
+	} `json:"attendees"`
+}
+
+// remote converts e; ok is false for an event Belka does not show.
+func (e apiEvent) remote(loc *time.Location) (RemoteEvent, bool, error) {
+	if e.Status == "cancelled" {
+		return RemoteEvent{}, false, nil
+	}
+	for _, a := range e.Attendees {
+		if a.Self && a.ResponseStatus == "declined" {
+			return RemoteEvent{}, false, nil
+		}
+	}
+	re := RemoteEvent{ID: e.ID, Summary: e.Summary}
+	var err error
+	if e.Start.Date != "" {
+		re.AllDay = true
+		re.Start, err = time.ParseInLocation(time.DateOnly, e.Start.Date, loc)
+	} else {
+		re.Start, err = time.Parse(time.RFC3339, e.Start.DateTime)
+	}
+	if err != nil {
+		return RemoteEvent{}, false, fmt.Errorf("event %s start: %w", e.ID, err)
+	}
+	return re, true, nil
+}
+
 func (c *Client) eventsURL(calendarID string) string {
 	return c.apiBase + "/calendars/" + url.PathEscape(calendarID) + "/events"
+}
+
+func (c *Client) eventURL(calendarID, eventID string) string {
+	return c.eventsURL(calendarID) + "/" + url.PathEscape(eventID)
 }
 
 // send makes an authorized JSON request and returns 2xx or 404 as a status; anything
@@ -195,19 +295,51 @@ func (c *Client) send(ctx context.Context, refreshToken, method, url string, bod
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.authorized(ctx, refreshToken).Do(req)
-	var refused *oauth2.RetrieveError
-	if errors.As(err, &refused) && refused.ErrorCode == "invalid_grant" {
-		return 0, fmt.Errorf("%s %s: %w", method, req.URL.Path, ErrAccessLost)
-	}
+	resp, err := c.do(ctx, refreshToken, req)
 	if err != nil {
-		return 0, fmt.Errorf("%s %s: %w", method, req.URL.Path, err)
+		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotFound {
 		return resp.StatusCode, nil
 	}
 	return 0, fmt.Errorf("%s %s: %s: %s", method, req.URL.Path, resp.Status, readSnippet(resp.Body))
+}
+
+// get reads JSON into v; found is false on 404 or 410 (a deleted event).
+func (c *Client) get(ctx context.Context, refreshToken, url string, v any) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := c.do(ctx, refreshToken, req)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+		return false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("GET %s: %s: %s", req.URL.Path, resp.Status, readSnippet(resp.Body))
+	}
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		return false, fmt.Errorf("GET %s: decode: %w", req.URL.Path, err)
+	}
+	return true, nil
+}
+
+// do sends an authorized request. A refresh token Google refuses gives ErrAccessLost.
+func (c *Client) do(ctx context.Context, refreshToken string, req *http.Request) (*http.Response, error) {
+	resp, err := c.authorized(ctx, refreshToken).Do(req)
+	var refused *oauth2.RetrieveError
+	if errors.As(err, &refused) && refused.ErrorCode == "invalid_grant" {
+		return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Path, ErrAccessLost)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Path, err)
+	}
+	return resp, nil
 }
 
 type eventTime struct {

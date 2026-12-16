@@ -172,3 +172,27 @@ func TestMenuCoversEveryCommand(t *testing.T) {
 		}
 	}
 }
+
+// An event copied from the user's main Google calendar is read-only: no "✓ N" button,
+// and a past one is not overdue — there is nothing to do about it in Belka.
+func TestBrowseCalendarReadOnlyEvents(t *testing.T) {
+	x := newHarness(t) // now: 06.12.2026 15:00 in Asia/Tbilisi
+	x.registered()
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	x.gtd.put(gtd.ListCalendar, "standup", gtd.Entry{DueAt: time.Date(2026, 12, 6, 10, 0, 0, 0, tbilisi), ReadOnly: true})
+	x.gtd.put(gtd.ListCalendar, "dentist", gtd.Entry{DueAt: time.Date(2026, 12, 25, 14, 30, 0, 0, tbilisi)})
+
+	cal := last(x.browse(viewCalendar))
+
+	wantText(t, cal, "1. 06.12 10:00 — standup")
+	wantText(t, cal, "2. 25.12 14:30 — dentist")
+	var labels []string
+	for _, row := range cal.Keyboard {
+		for _, b := range row {
+			labels = append(labels, b.Text)
+		}
+	}
+	if strings.Join(labels, ",") != "✓ 2" {
+		t.Fatalf("buttons = %v, want only the Belka item's", labels)
+	}
+}

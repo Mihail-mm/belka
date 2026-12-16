@@ -272,6 +272,13 @@ account. Repeat steps 1–3 for each environment.
    for as long as needed (`google push` in the log). If the user revokes access or
    deletes the «Belka» calendar, Belka forgets the connection and tells them in the
    chat.
+9. Changes in Google come back every 2 minutes (`google pull` in the log on errors),
+   for events from a day ago to 30 days ahead:
+   - an event created, renamed or moved in the «Belka» calendar becomes or updates a
+     Calendar item and its reminder; one deleted there sends the item to the trash;
+   - events of the primary calendar appear in `/calendar` and the weekly review
+     without ✓ and get reminders; they disappear once past, when deleted in Google,
+     or on disconnect.
 
 ## Voice capture
 

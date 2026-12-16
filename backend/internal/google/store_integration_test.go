@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,7 +157,8 @@ func TestPGStorePushQueue(t *testing.T) {
 	}
 	if j.UserID != u.ID || j.TelegramID != telegramID || j.Locale != i18n.EN || j.Content != "dentist" ||
 		!j.DueAt.Equal(due) || j.AllDay || j.Completed || j.AccountID != a.ID ||
-		j.CalendarID != "belka-cal" || string(j.SealedToken) != "sealed" || j.Timezone != u.Timezone {
+		j.CalendarID != "belka-cal" || string(j.SealedToken) != "sealed" || j.Timezone != u.Timezone ||
+		j.EventID != strings.ReplaceAll(itemID.String(), "-", "") {
 		t.Fatalf("job = %+v", j)
 	}
 	if _, err := claimOurs(); !errors.Is(err, ErrNoPushJob) {

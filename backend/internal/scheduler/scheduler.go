@@ -31,6 +31,7 @@ type Reminder struct {
 	ItemContent string
 	DueAt       time.Time
 	DueAllDay   bool
+	ReadOnly    bool // an event of the user's main Google calendar: it cannot be completed
 	// Of a waiting follow-up: whom the item waits for and the day the answer is expected.
 	WaitingFor        string
 	WaitingExpectedAt time.Time

@@ -37,6 +37,7 @@ type PushJob struct {
 	Completed   bool
 	Attempts    int       // failed pushes in a row
 	Version     time.Time // the item's updated_at when claimed
+	EventID     string    // the item's event in Google
 	AccountID   uuid.UUID
 	CalendarID  string
 	SealedToken []byte
@@ -54,23 +55,26 @@ type PushQueue interface {
 // EventWriter writes events to Google Calendar (Client).
 type EventWriter interface {
 	PutEvent(ctx context.Context, refreshToken, calendarID string, e Event) error
-	UpdateEvent(ctx context.Context, refreshToken, calendarID string, e Event) (found bool, err error)
+	RenameEvent(ctx context.Context, refreshToken, calendarID, eventID, summary string) (found bool, err error)
 }
 
 // Pusher copies Belka's calendar items to the users' «Belka» Google calendars in
 // the background, so clarifying never waits for Google.
 type Pusher struct {
-	queue     PushQueue
-	events    EventWriter
-	cipher    *Cipher
-	messenger Messenger
-	logger    *slog.Logger
-	now       func() time.Time
+	queue  PushQueue
+	events EventWriter
+	cipher *Cipher
+	lost   connectionLoss
+	logger *slog.Logger
+	now    func() time.Time
 }
 
 // NewPusher returns a Pusher.
 func NewPusher(q PushQueue, events EventWriter, cipher *Cipher, m Messenger, logger *slog.Logger) *Pusher {
-	return &Pusher{queue: q, events: events, cipher: cipher, messenger: m, logger: logger, now: time.Now}
+	return &Pusher{
+		queue: q, events: events, cipher: cipher, logger: logger, now: time.Now,
+		lost: connectionLoss{accounts: q, messenger: m, logger: logger},
+	}
 }
 
 // Run pushes items as they become due until ctx is cancelled.
@@ -108,7 +112,7 @@ func (p *Pusher) drain(ctx context.Context) {
 func (p *Pusher) push(ctx context.Context, j PushJob) error {
 	refreshToken, err := p.cipher.Open(j.SealedToken)
 	if err != nil {
-		return p.loseAccount(ctx, j, true, err)
+		return p.lost.forget(ctx, j.owner(), j.AccountID, true, err)
 	}
 	loc, err := time.LoadLocation(j.Timezone)
 	if err != nil {
@@ -119,7 +123,7 @@ func (p *Pusher) push(ctx context.Context, j PushJob) error {
 		return ctx.Err() // shutting down: the lease runs out and the item is claimed again
 	}
 	if errors.Is(err, ErrAccessLost) {
-		return p.loseAccount(ctx, j, false, err)
+		return p.lost.forget(ctx, j.owner(), j.AccountID, false, err)
 	}
 	if err != nil {
 		return p.retry(ctx, j, err)
@@ -127,24 +131,21 @@ func (p *Pusher) push(ctx context.Context, j PushJob) error {
 	return p.queue.FinishPush(ctx, j)
 }
 
-// write puts an open item's event. A completed item's event is only updated: if
-// Google has none (the item was done before it got there), there is nothing to mark.
-// The event is looked up by its fixed ID, so a push whose reply was lost still counts.
+// write puts an open item's event. A completed item's event is only renamed to
+// "✓ …", keeping what the user set in Google; if Google has none (the item was done
+// before it got there), there is nothing to mark. The event is looked up by its fixed
+// ID, so a push whose reply was lost still counts.
 func (p *Pusher) write(ctx context.Context, refreshToken string, j PushJob, loc *time.Location) error {
-	e := event(j, loc)
-	if !j.Completed {
-		return p.events.PutEvent(ctx, refreshToken, j.CalendarID, e)
+	if j.Completed {
+		_, err := p.events.RenameEvent(ctx, refreshToken, j.CalendarID, j.EventID, "✓ "+j.Content)
+		return err
 	}
-	_, err := p.events.UpdateEvent(ctx, refreshToken, j.CalendarID, e)
-	return err
+	e := Event{ID: j.EventID, Summary: j.Content, Start: j.DueAt, AllDay: j.AllDay, Location: loc}
+	return p.events.PutEvent(ctx, refreshToken, j.CalendarID, e)
 }
 
-func event(j PushJob, loc *time.Location) Event {
-	summary := j.Content
-	if j.Completed {
-		summary = "✓ " + summary
-	}
-	return Event{ID: EventID(j.ItemID), Summary: summary, Start: j.DueAt, AllDay: j.AllDay, Location: loc}
+func (j PushJob) owner() Owner {
+	return Owner{UserID: j.UserID, TelegramID: j.TelegramID, Locale: j.Locale, Timezone: j.Timezone}
 }
 
 func (p *Pusher) retry(ctx context.Context, j PushJob, cause error) error {
@@ -152,19 +153,4 @@ func (p *Pusher) retry(ctx context.Context, j PushJob, cause error) error {
 	delay := min(time.Duration(attempt)*pushRetryStep, pushRetryMax)
 	p.logger.Error("push to google calendar", "item_id", j.ItemID, "attempt", attempt, "err", cause)
 	return p.queue.RetryPush(ctx, j, p.now().Add(delay))
-}
-
-// loseAccount forgets a connection Google no longer accepts (access revoked, calendar
-// deleted, or the token key changed) and tells the user once to connect again.
-func (p *Pusher) loseAccount(ctx context.Context, j PushJob, revokeManually bool, cause error) error {
-	p.logger.Warn("google calendar connection lost", "user_id", j.UserID, "err", cause)
-	deleted, err := p.queue.DeleteAccount(ctx, j.UserID, j.AccountID)
-	if err != nil || !deleted {
-		return err
-	}
-	text := i18n.T(j.Locale, i18n.GoogleLost)
-	if revokeManually {
-		text += "\n\n" + i18n.T(j.Locale, i18n.GoogleRevokeManually)
-	}
-	return p.messenger.SendText(ctx, j.TelegramID, text)
 }

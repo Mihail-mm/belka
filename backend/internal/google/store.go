@@ -107,8 +107,10 @@ func (s *PGStore) Account(ctx context.Context, userID uuid.UUID) (Account, error
 	return a, nil
 }
 
-// DeleteAccount implements Store. The user's calendar items lose their sync state:
-// a later connection has a new «Belka» calendar, and the open items go there.
+// DeleteAccount implements Store. The copies of the main calendar's events go away,
+// and the user's calendar items lose their sync state: a later connection has a new
+// «Belka» calendar, and the open items go there under their own IDs, including those
+// first created in Google.
 func (s *PGStore) DeleteAccount(ctx context.Context, userID, accountID uuid.UUID) (bool, error) {
 	var deleted bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -120,10 +122,17 @@ func (s *PGStore) DeleteAccount(ctx context.Context, userID, accountID uuid.UUID
 		if !deleted {
 			return nil
 		}
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM items WHERE user_id = $1 AND google_calendar = 'primary'`, userID,
+		); err != nil {
+			return fmt.Errorf("delete copies of google events: %w", err)
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE items
 			SET google_push_attempts = 0,
-			    google_push_at = CASE WHEN completed_at IS NULL THEN now() END
+			    google_push_at = CASE WHEN completed_at IS NULL THEN now() END,
+			    google_event_id = replace(id::text, '-', ''),
+			    google_synced_at = NULL
 			WHERE user_id = $1 AND list = 'calendar'`, userID,
 		); err != nil {
 			return fmt.Errorf("reset google sync of items: %w", err)
@@ -153,11 +162,11 @@ func (s *PGStore) ClaimPush(ctx context.Context) (PushJob, error) {
 		  AND ui.user_id = i.user_id AND ui.provider = 'telegram'
 		RETURNING i.id, i.user_id, ui.external_id, u.locale, u.timezone,
 		          i.content, i.due_at, i.due_all_day, i.completed_at IS NOT NULL,
-		          i.google_push_attempts, i.updated_at, a.id, a.calendar_id, a.refresh_token`,
+		          i.google_push_attempts, i.updated_at, i.google_event_id, a.id, a.calendar_id, a.refresh_token`,
 		pushLease.Seconds(),
 	).Scan(&j.ItemID, &j.UserID, &telegramID, &locale, &j.Timezone,
 		&j.Content, &j.DueAt, &j.AllDay, &j.Completed,
-		&j.Attempts, &j.Version, &j.AccountID, &j.CalendarID, &j.SealedToken)
+		&j.Attempts, &j.Version, &j.EventID, &j.AccountID, &j.CalendarID, &j.SealedToken)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PushJob{}, ErrNoPushJob
 	}
@@ -183,7 +192,8 @@ func (s *PGStore) FinishPush(ctx context.Context, j PushJob) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE items
 		SET google_push_at = CASE WHEN updated_at = $3 THEN NULL ELSE now() END,
-		    google_push_attempts = 0
+		    google_push_attempts = 0,
+		    google_synced_at = now()
 		WHERE id = $1`+stillConnected, j.ItemID, j.AccountID, j.Version)
 	if err != nil {
 		return fmt.Errorf("finish google push: %w", err)

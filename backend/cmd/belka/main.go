@@ -125,14 +125,21 @@ func run(logger *slog.Logger) error {
 		close(voiceDone)
 	}
 	pushDone := make(chan struct{})
+	pullDone := make(chan struct{})
 	if googleService != nil {
 		pusher := google.NewPusher(googleStore, googleClient, tokenCipher, tgBot, logger)
 		go func() {
 			defer close(pushDone)
 			pusher.Run(ctx)
 		}()
+		puller := google.NewPuller(googleStore, googleClient, tokenCipher, sched, tgBot, logger)
+		go func() {
+			defer close(pullDone)
+			puller.Run(ctx)
+		}()
 	} else {
 		close(pushDone)
+		close(pullDone)
 	}
 
 	opsHandler.SetReady()
@@ -152,6 +159,7 @@ func run(logger *slog.Logger) error {
 	<-schedDone
 	<-voiceDone
 	<-pushDone
+	<-pullDone
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
