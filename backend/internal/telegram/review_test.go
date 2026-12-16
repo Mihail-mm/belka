@@ -154,7 +154,7 @@ func TestReviewCompletesAProjectWithoutSteps(t *testing.T) {
 func TestWeeklyNudgeStartsTheReview(t *testing.T) {
 	x := newHarness(t)
 	x.registered()
-	msg, err := notification(scheduler.Reminder{Kind: rituals.KindWeekly, Locale: i18n.EN}, time.Now())
+	msg, err := notificationText(scheduler.Reminder{Kind: rituals.KindWeekly, Locale: i18n.EN}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

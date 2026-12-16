@@ -80,7 +80,7 @@ const (
 	donePrefix       = "dn:"
 	pageSize         = 10
 	maxListedContent = 100 // a page must fit into one Telegram message (4096 characters)
-	doneButtonsInRow = 5
+	buttonsInRow     = 5
 )
 
 // Browse shows the first page of a list.
@@ -200,7 +200,7 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 	if len(entries) == 0 {
 		b.WriteString("\n" + i18n.T(u.Locale, i18n.ListEmpty))
 	}
-	var done []Button
+	var done, shows []Button
 	for i, e := range entries {
 		if v == viewNext && (i == 0 || e.ContextName != entries[i-1].ContextName) {
 			if i > 0 {
@@ -213,22 +213,34 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 		if completable[v] && !e.ReadOnly {
 			done = append(done, Button{Text: "✓ " + n, Data: donePrefix + string(v) + ":" + strconv.Itoa(page) + ":" + encodeID(e.ID)})
 		}
+		if e.HasMedia {
+			shows = append(shows, Button{Text: "🖼 " + n, Data: showMediaPrefix + encodeID(e.ID)})
+		}
 	}
 
-	var keyboard [][]Button
-	for len(done) > 0 {
-		row := done[:min(doneButtonsInRow, len(done))]
-		keyboard = append(keyboard, row)
-		done = done[len(row):]
-	}
+	keyboard := append(buttonRows(done), buttonRows(shows)...)
 	if nav := navRow(v, page, more); nav != nil {
 		keyboard = append(keyboard, nav)
 	}
 	return Reply{Text: b.String(), Keyboard: keyboard}, nil
 }
 
+// buttonRows lays buttons out buttonsInRow per row.
+func buttonRows(buttons []Button) [][]Button {
+	var rows [][]Button
+	for len(buttons) > 0 {
+		row := buttons[:min(buttonsInRow, len(buttons))]
+		rows = append(rows, row)
+		buttons = buttons[len(row):]
+	}
+	return rows
+}
+
 func entryLine(u identity.User, v view, e gtd.Entry, now time.Time, loc *time.Location) string {
 	content := shorten(e.Content, maxListedContent)
+	if e.HasMedia {
+		content = "🖼 " + content
+	}
 	switch v {
 	case viewNext:
 		if e.ProjectTitle != "" {

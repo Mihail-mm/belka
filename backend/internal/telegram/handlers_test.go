@@ -101,6 +101,10 @@ type fakeItem struct {
 	gtd.Item
 	entry   gtd.Entry // list fields (context, due date, ...) shown by ListPage
 	created int
+	// Captured media: photos and videos, the album and the caption question.
+	media         []gtd.Media
+	mediaGroupID  string
+	captionPrompt int
 }
 
 // fakeGTD keeps items in memory and records clarify decisions.
@@ -357,10 +361,56 @@ func (f *fakeGTD) CaptureVoice(_ context.Context, userID uuid.UUID, fileID strin
 	return uuid.New(), nil
 }
 
+// CaptureMessage joins an album's messages into one item, like the real one.
+func (f *fakeGTD) CaptureMessage(_ context.Context, _ uuid.UUID, m gtd.Message) (uuid.UUID, bool, error) {
+	if m.Content == "" && m.Media == nil {
+		return uuid.Nil, false, gtd.ErrEmptyContent
+	}
+	var album *fakeItem
+	for _, it := range f.items {
+		if m.MediaGroupID != "" && it.mediaGroupID == m.MediaGroupID {
+			album = it
+		}
+	}
+	created := album == nil
+	if created {
+		f.seq++
+		id := uuid.New()
+		album = &fakeItem{Item: gtd.Item{ID: id, List: gtd.ListInbox, Forward: m.Forward}, created: f.seq, mediaGroupID: m.MediaGroupID}
+		f.items[id] = album
+	}
+	if album.Content == "" {
+		album.Content = m.Content
+	}
+	if m.Media != nil {
+		album.media = append(album.media, *m.Media)
+	}
+	return album.ID, created, nil
+}
+
+func (f *fakeGTD) SetCaptionPrompt(_ context.Context, _ uuid.UUID, itemID uuid.UUID, promptID int) error {
+	f.items[itemID].captionPrompt = promptID
+	return nil
+}
+
+func (f *fakeGTD) Caption(_ context.Context, _ uuid.UUID, promptID int, text string) (bool, error) {
+	for _, it := range f.items {
+		if it.captionPrompt == promptID {
+			it.Content, it.captionPrompt = text, 0
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeGTD) Media(_ context.Context, _ uuid.UUID, itemID uuid.UUID) ([]gtd.Media, error) {
+	return f.items[itemID].media, nil
+}
+
 func (f *fakeGTD) OldestInbox(context.Context, uuid.UUID) (gtd.Item, error) {
 	var oldest *fakeItem
 	for _, it := range f.items {
-		if it.List == gtd.ListInbox && !it.Done && (oldest == nil || it.created < oldest.created) {
+		if it.List == gtd.ListInbox && !it.Done && it.Content != "" && (oldest == nil || it.created < oldest.created) {
 			oldest = it
 		}
 	}
@@ -444,6 +494,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	h.now = func() time.Time { return time.Date(2026, 12, 6, 15, 0, 0, 0, tbilisi) }
+	h.albumWait = 0
 	return &harness{t: t, h: h, ids: ids, set: st, gtd: g, dialogs: d}
 }
 
@@ -482,6 +533,12 @@ func (x *harness) must(r Response, err error) Response {
 		if s.Prompt {
 			x.lastPromptID = x.lastMessageID
 			if err := x.h.Prompted(x.t.Context(), tgUser, x.lastMessageID); err != nil {
+				x.t.Fatal(err)
+			}
+		}
+		if s.CaptionFor != uuid.Nil {
+			x.lastPromptID = x.lastMessageID
+			if err := x.h.CaptionPrompted(x.t.Context(), tgUser, s.CaptionFor, x.lastMessageID); err != nil {
 				x.t.Fatal(err)
 			}
 		}

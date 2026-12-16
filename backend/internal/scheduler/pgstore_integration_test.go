@@ -91,6 +91,37 @@ func TestPGStoreDueAndMarkSent(t *testing.T) {
 	}
 }
 
+func TestPGStoreDueCarriesItemMedia(t *testing.T) {
+	pool := postgrestest.Open(t)
+	ctx := t.Context()
+	u, err := identity.NewService(pool, noWake{}).RegisterTelegram(ctx, rand.Int64(), i18n.EN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, u.ID) })
+	g := gtd.NewService(pool, noWake{})
+	video := gtd.Media{Kind: gtd.MediaVideo, FileID: "clip"}
+	photo := gtd.Media{Kind: gtd.MediaPhoto, FileID: "pic"}
+	itemID, _, err := g.CaptureMessage(ctx, u.ID, gtd.Message{Content: "dance", Media: &video, MessageID: 2, MediaGroupID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := g.CaptureMessage(ctx, u.ID, gtd.Message{Media: &photo, MessageID: 1, MediaGroupID: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Clarify(ctx, u.ID, itemID, gtd.Calendar{DueAt: time.Now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+
+	r, ok := dueFor(t, NewPGStore(pool), itemID)
+	if !ok {
+		t.Fatal("the due reminder is not returned")
+	}
+	if len(r.Media) != 2 || r.Media[0] != photo || r.Media[1] != video {
+		t.Fatalf("media = %+v, want in message order", r.Media)
+	}
+}
+
 func TestPGStorePostpone(t *testing.T) {
 	pool := postgrestest.Open(t)
 	s := NewPGStore(pool)

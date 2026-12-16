@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 )
 
@@ -32,6 +33,7 @@ type Reminder struct {
 	DueAt       time.Time
 	DueAllDay   bool
 	ReadOnly    bool // an event of the user's main Google calendar: it cannot be completed
+	Media       []gtd.Media
 	// Of a waiting follow-up: whom the item waits for and the day the answer is expected.
 	WaitingFor        string
 	WaitingExpectedAt time.Time

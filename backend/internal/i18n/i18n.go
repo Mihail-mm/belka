@@ -34,7 +34,7 @@ const (
 	Captured         Key = "captured"
 	UnknownCommand   Key = "unknown_command"
 	OnlyText         Key = "only_text"
-	TextAndVoice     Key = "text_and_voice"
+	Supported        Key = "supported"
 	VoiceProcessing  Key = "voice_processing"
 	VoiceTranscribed Key = "voice_transcribed" // format: transcript
 	VoiceFailed      Key = "voice_failed"
@@ -79,6 +79,8 @@ const (
 	Moved             Key = "moved"               // format: item content, destination
 	InboxEmpty        Key = "inbox_empty"
 	AlreadySorted     Key = "already_sorted"
+	ItemGone          Key = "item_gone"
+	AskCaption        Key = "ask_caption"
 	ClarifyStopped    Key = "clarify_stopped"
 
 	// Lists.
@@ -245,7 +247,7 @@ var catalog = map[Locale]map[Key]string{
 		Captured:         "✓ Во входящих",
 		UnknownCommand:   "Такой команды пока нет.",
 		OnlyText:         "Пока я понимаю только текст. Голосовые — скоро.",
-		TextAndVoice:     "Я понимаю текст и голосовые сообщения.",
+		Supported:        "Я понимаю текст, голосовые, фото, видео и пересланные сообщения.",
 		VoiceProcessing:  "✓ Во входящих. Распознаю голосовое…",
 		VoiceTranscribed: "✓ Распознано: %s",
 		VoiceFailed:      "Не удалось распознать голосовое, оно не сохранено. Пришлите мысль текстом или запишите ещё раз.",
@@ -288,6 +290,8 @@ var catalog = map[Locale]map[Key]string{
 		Moved:             "✓ «%s» → %s",
 		InboxEmpty:        "Входящие пусты 🎉",
 		AlreadySorted:     "Это уже разобрано.",
+		ItemGone:          "Этой записи больше нет.",
+		AskCaption:        "Что это? Ответьте на это сообщение подписью — тогда запись попадёт в разбор.",
 		ClarifyStopped:    "Разбор остановлен. Продолжить — /inbox",
 
 		ListEmpty:           "Здесь пусто.",
@@ -395,7 +399,7 @@ var catalog = map[Locale]map[Key]string{
 		BotShortDescription: "Личный GTD-помощник: записывайте мысли текстом или голосом, разбирайте их по спискам и ничего не забывайте.",
 		Help: `Белка помогает выкинуть всё из головы и ничего не забыть.
 
-1. Записывайте. Любое сообщение сразу попадает во «Входящие» — без вопросов.
+1. Записывайте. Текст, голосовое, фото, видео или пересланное сообщение сразу попадает во «Входящие» — без вопросов. Фото без подписи я попрошу подписать.
 2. Разбирайте. /inbox показывает записи по одной; на вопросы отвечайте кнопками. Каждая запись уходит в свой список: корзина, заметки, когда-нибудь, следующие действия (с контекстом), ожидание (кого ждём и к какому дню), календарь или проект.
 3. Делайте. /next — следующие действия по контекстам, /calendar, /waiting, /projects, /someday, /notes — остальные списки. ✓ отмечает сделанное.
 4. Оглядывайтесь. Вечером я напомню разобрать «Входящие», раз в неделю — провести обзор (/review). Время, язык и часовой пояс — в /settings, контексты — в /contexts.
@@ -417,7 +421,7 @@ var catalog = map[Locale]map[Key]string{
 		Captured:         "✓ In your inbox",
 		UnknownCommand:   "No such command yet.",
 		OnlyText:         "For now I only understand text. Voice messages are coming soon.",
-		TextAndVoice:     "I understand text and voice messages.",
+		Supported:        "I understand text, voice, photo, video and forwarded messages.",
 		VoiceProcessing:  "✓ In your inbox. Transcribing your voice message…",
 		VoiceTranscribed: "✓ Transcribed: %s",
 		VoiceFailed:      "I couldn't transcribe the voice message, so it was not saved. Please send the thought as text or record it again.",
@@ -460,6 +464,8 @@ var catalog = map[Locale]map[Key]string{
 		Moved:             "✓ “%s” → %s",
 		InboxEmpty:        "Inbox zero 🎉",
 		AlreadySorted:     "This has already been sorted.",
+		ItemGone:          "This item no longer exists.",
+		AskCaption:        "What is it? Reply to this message with a caption, and the item will be ready to clarify.",
 		ClarifyStopped:    "Sorting stopped. Resume with /inbox",
 
 		ListEmpty:           "Nothing here.",
@@ -567,7 +573,7 @@ var catalog = map[Locale]map[Key]string{
 		BotShortDescription: "Personal GTD assistant: capture thoughts by text or voice, sort them into lists and forget nothing.",
 		Help: `Belka helps you get everything out of your head and forget nothing.
 
-1. Capture. Any message goes straight to your Inbox — no questions asked.
+1. Capture. Text, voice, photos, videos and forwarded messages go straight to your Inbox — no questions asked. If a photo has no caption, I'll ask for one.
 2. Sort. /inbox shows the items one by one; answer the questions with buttons. Each item goes to its list: trash, notes, someday, next actions (with a context), waiting (for whom and by when), calendar or a project.
 3. Do. /next shows next actions by context; /calendar, /waiting, /projects, /someday and /notes are the other lists. ✓ marks things done.
 4. Look back. In the evening I remind you to sort the Inbox, once a week to do a review (/review). Times, language and timezone are in /settings, contexts in /contexts.

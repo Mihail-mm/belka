@@ -126,7 +126,7 @@ func TestClarifyWaitingStaleDateButton(t *testing.T) {
 
 func followupFor(x *harness, id uuid.UUID, expected time.Time) Reply {
 	x.t.Helper()
-	msg, err := notification(scheduler.Reminder{
+	msg, err := notificationText(scheduler.Reminder{
 		Kind: scheduler.KindWaitingFollowup, Locale: i18n.EN, Timezone: "Asia/Tbilisi",
 		ItemID: id, ItemContent: "report", WaitingFor: "Nino", WaitingExpectedAt: expected,
 	}, x.h.now())
