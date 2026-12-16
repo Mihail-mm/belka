@@ -213,7 +213,7 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 		if completable[v] && !e.ReadOnly {
 			done = append(done, Button{Text: "✓ " + n, Data: donePrefix + string(v) + ":" + strconv.Itoa(page) + ":" + encodeID(e.ID)})
 		}
-		if e.HasMedia {
+		if e.Cover != nil {
 			shows = append(shows, Button{Text: "🖼 " + n, Data: showMediaPrefix + encodeID(e.ID)})
 		}
 	}
@@ -238,7 +238,7 @@ func buttonRows(buttons []Button) [][]Button {
 
 func entryLine(u identity.User, v view, e gtd.Entry, now time.Time, loc *time.Location) string {
 	content := shorten(e.Content, maxListedContent)
-	if e.HasMedia {
+	if e.Cover != nil {
 		content = "🖼 " + content
 	}
 	switch v {

@@ -192,6 +192,9 @@ func mediaMessage(msg *models.Message) gtd.Message {
 		m.Media = &gtd.Media{Kind: gtd.MediaPhoto, FileID: msg.Photo[len(msg.Photo)-1].FileID}
 	} else {
 		m.Media = &gtd.Media{Kind: gtd.MediaVideo, FileID: msg.Video.FileID}
+		if msg.Video.Thumbnail != nil {
+			m.Media.ThumbFileID = msg.Video.Thumbnail.FileID
+		}
 	}
 	if msg.ForwardOrigin != nil {
 		m.Forward = forwardOf(msg.ForwardOrigin)

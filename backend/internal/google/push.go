@@ -35,6 +35,7 @@ type PushJob struct {
 	DueAt       time.Time
 	AllDay      bool
 	Completed   bool
+	Removed     bool      // the item left the calendar: its event is deleted
 	Attempts    int       // failed pushes in a row
 	Version     time.Time // the item's updated_at when claimed
 	EventID     string    // the item's event in Google
@@ -56,6 +57,7 @@ type PushQueue interface {
 type EventWriter interface {
 	PutEvent(ctx context.Context, refreshToken, calendarID string, e Event) error
 	RenameEvent(ctx context.Context, refreshToken, calendarID, eventID, summary string) (found bool, err error)
+	DeleteEvent(ctx context.Context, refreshToken, calendarID, eventID string) error
 }
 
 // Pusher copies Belka's calendar items to the users' «Belka» Google calendars in
@@ -133,9 +135,13 @@ func (p *Pusher) push(ctx context.Context, j PushJob) error {
 
 // write puts an open item's event. A completed item's event is only renamed to
 // "✓ …", keeping what the user set in Google; if Google has none (the item was done
-// before it got there), there is nothing to mark. The event is looked up by its fixed
-// ID, so a push whose reply was lost still counts.
+// before it got there), there is nothing to mark. The event of an item moved out of
+// the calendar is deleted. The event is looked up by its fixed ID, so a push whose
+// reply was lost still counts.
 func (p *Pusher) write(ctx context.Context, refreshToken string, j PushJob, loc *time.Location) error {
+	if j.Removed {
+		return p.events.DeleteEvent(ctx, refreshToken, j.CalendarID, j.EventID)
+	}
 	if j.Completed {
 		_, err := p.events.RenameEvent(ctx, refreshToken, j.CalendarID, j.EventID, "✓ "+j.Content)
 		return err

@@ -189,6 +189,23 @@ func (c *Client) RenameEvent(ctx context.Context, refreshToken, calendarID, even
 	return status != http.StatusNotFound, nil
 }
 
+// DeleteEvent deletes an event; one already deleted (410) or missing (404) counts as deleted.
+func (c *Client) DeleteEvent(ctx context.Context, refreshToken, calendarID, eventID string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.eventURL(calendarID, eventID), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.do(ctx, refreshToken, req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+		return nil
+	}
+	return fmt.Errorf("DELETE %s: %s: %s", req.URL.Path, resp.Status, readSnippet(resp.Body))
+}
+
 // ListEvents returns the events of a calendar ("primary" is the user's main one) that
 // overlap from–to, a recurring event as its single instances. Cancelled events,
 // declined invitations and special events (birthdays, out of office, …) are left out.
@@ -361,6 +378,7 @@ func eventBody(e Event) map[string]any {
 	}
 	return map[string]any{
 		"id":        e.ID,
+		"status":    "confirmed", // brings back an event deleted when its item left the calendar
 		"summary":   e.Summary,
 		"start":     start,
 		"end":       end,

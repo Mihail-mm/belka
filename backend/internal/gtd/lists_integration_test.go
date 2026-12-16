@@ -109,8 +109,8 @@ func TestListPageCalendarAndWaitingFields(t *testing.T) {
 		t.Fatalf("waiting = %+v", waiting)
 	}
 
-	if _, _, err := s.ListPage(t.Context(), user, ListInbox, 0, 10); err == nil {
-		t.Fatal("the inbox is clarified, not browsed: want an error")
+	if _, _, err := s.ListPage(t.Context(), user, ListTrash, 0, 10); err == nil {
+		t.Fatal("the trash is not browsed: want an error")
 	}
 }
 

@@ -17,8 +17,9 @@ const (
 
 // Media is a photo or video kept in Telegram: Belka stores only its file_id.
 type Media struct {
-	Kind   string // MediaPhoto or MediaVideo
-	FileID string
+	Kind        string // MediaPhoto or MediaVideo
+	FileID      string
+	ThumbFileID string // a video's thumbnail, if Telegram made one
 }
 
 // Forward is where a forwarded message came from; zero for the user's own message.
@@ -75,9 +76,10 @@ func (s *Service) CaptureMessage(ctx context.Context, userID uuid.UUID, m Messag
 			return nil
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO item_media (item_id, user_id, message_id, kind, file_id) VALUES ($1, $2, $3, $4, $5)
+			INSERT INTO item_media (item_id, user_id, message_id, kind, file_id, thumb_file_id)
+			VALUES ($1, $2, $3, $4, $5, nullif($6, ''))
 			ON CONFLICT DO NOTHING`, // Telegram may deliver an update twice
-			id, userID, m.MessageID, m.Media.Kind, m.Media.FileID,
+			id, userID, m.MessageID, m.Media.Kind, m.Media.FileID, m.Media.ThumbFileID,
 		); err != nil {
 			return fmt.Errorf("insert item media: %w", err)
 		}
@@ -115,7 +117,7 @@ func (s *Service) Caption(ctx context.Context, userID uuid.UUID, promptID int, t
 // Media returns the photos and videos of the user's item, in the order they were sent.
 func (s *Service) Media(ctx context.Context, userID, itemID uuid.UUID) ([]Media, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT kind, file_id FROM item_media
+		SELECT kind, file_id, coalesce(thumb_file_id, '') FROM item_media
 		WHERE item_id = $1 AND user_id = $2
 		ORDER BY message_id`, itemID, userID)
 	if err != nil {
@@ -123,7 +125,7 @@ func (s *Service) Media(ctx context.Context, userID, itemID uuid.UUID) ([]Media,
 	}
 	media, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Media, error) {
 		var m Media
-		err := row.Scan(&m.Kind, &m.FileID)
+		err := row.Scan(&m.Kind, &m.FileID, &m.ThumbFileID)
 		return m, err
 	})
 	if err != nil {

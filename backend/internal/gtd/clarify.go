@@ -12,9 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// ErrNotInInbox is returned when clarifying an item that is no longer an open Inbox item
-// (already clarified, completed or deleted).
-var ErrNotInInbox = errors.New("item is not in the inbox")
+var (
+	// ErrNotInInbox is returned when clarifying an item that is no longer an open Inbox item
+	// (already clarified, completed or deleted).
+	ErrNotInInbox = errors.New("item is not in the inbox")
+	// ErrReadOnly is returned when moving an event of the user's main Google calendar.
+	ErrReadOnly = errors.New("item is read-only")
+)
 
 // Decision is the outcome of clarifying one Inbox item.
 type Decision interface{ isDecision() }
@@ -43,6 +47,8 @@ type (
 		DueAt  time.Time
 		AllDay bool
 	}
+	// Inbox sends an item back to be clarified again; only Move takes it.
+	Inbox struct{}
 	// Project is multi-step. The item's content becomes the project title and
 	// the item itself becomes the project's first step.
 	Project struct {
@@ -53,6 +59,7 @@ type (
 	}
 )
 
+func (Inbox) isDecision()    {}
 func (Trash) isDecision()    {}
 func (Note) isDecision()     {}
 func (Someday) isDecision()  {}
@@ -66,6 +73,9 @@ func (Project) isDecision()  {}
 // Returns ErrNotInInbox if the item has already been clarified, ErrContextNotFound
 // if the chosen context is not the user's (deleted meanwhile); then nothing changes.
 func (s *Service) Clarify(ctx context.Context, userID, itemID uuid.UUID, d Decision) error {
+	if _, ok := d.(Inbox); ok {
+		return errors.New("an inbox item cannot be clarified into the inbox")
+	}
 	if err := validate(d); err != nil {
 		return err
 	}
@@ -152,6 +162,8 @@ func apply(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, content str
 		args = []any{itemID, userID}
 	)
 	switch d := d.(type) {
+	case Inbox:
+		sql = `UPDATE items SET list = 'inbox', updated_at = now()` + where
 	case Trash:
 		sql = `UPDATE items SET list = 'trash', updated_at = now()` + where
 	case Note:

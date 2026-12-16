@@ -23,7 +23,8 @@ type Entry struct {
 	DueAt        time.Time // calendar
 	DueAllDay    bool      // calendar
 	ReadOnly     bool      // calendar: an event of the user's main Google calendar
-	HasMedia     bool      // the item holds photos or videos
+	Cover        *Media    // the item's first photo or video; nil without media
+	HasNotes     bool
 	WaitingFor   string    // waiting
 	WaitingSince time.Time // waiting
 	// WaitingExpectedAt is the local midnight of the day the answer is expected; zero if none.
@@ -32,6 +33,7 @@ type Entry struct {
 
 // listOrder is how each browsable list is sorted.
 var listOrder = map[List]string{
+	ListInbox:    `i.created_at, i.id`,
 	ListNext:     `c.position, c.name, i.created_at, i.id`,
 	ListCalendar: `i.due_at, i.id`,
 	ListWaiting:  `i.created_at, i.id`,
@@ -62,11 +64,14 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.id, i.content, coalesce(c.name, ''), coalesce(p.title, ''),
 		       i.due_at, i.due_all_day, i.google_calendar IS NOT DISTINCT FROM 'primary',
-		       EXISTS (SELECT 1 FROM item_media m WHERE m.item_id = i.id),
+		       m.kind, m.file_id, coalesce(m.thumb_file_id, ''), i.notes <> '',
 		       coalesce(i.waiting_for, ''), i.waiting_since, i.waiting_expected_at
 		FROM items i
 		LEFT JOIN contexts c ON c.id = i.context_id
 		LEFT JOIN projects p ON p.id = i.project_id
+		LEFT JOIN LATERAL (
+		    SELECT kind, file_id, thumb_file_id FROM item_media
+		    WHERE item_id = i.id ORDER BY message_id LIMIT 1) m ON true
 		WHERE i.user_id = $1 AND i.list = $2 AND i.completed_at IS NULL
 		  AND ($5::timestamptz IS NULL OR i.due_at <= $5)
 		ORDER BY `+order+`
@@ -80,9 +85,14 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 		var (
 			e                      Entry
 			due, waiting, expected *time.Time
+			coverKind, coverFile   *string
+			coverThumb             string
 		)
-		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.ReadOnly, &e.HasMedia,
-			&e.WaitingFor, &waiting, &expected)
+		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.ReadOnly,
+			&coverKind, &coverFile, &coverThumb, &e.HasNotes, &e.WaitingFor, &waiting, &expected)
+		if coverKind != nil {
+			e.Cover = &Media{Kind: *coverKind, FileID: *coverFile, ThumbFileID: coverThumb}
+		}
 		if due != nil {
 			e.DueAt = *due
 		}
