@@ -1,9 +1,24 @@
-# Public HTTPS for both bots. Only Google's OAuth redirects are exposed; the health
+# Public HTTPS for both bots. Only Google's OAuth redirects and the two pages Google
+# requires for the consent screen (home page, privacy policy) are exposed; the health
 # endpoints and everything else stay on localhost.
+(pages) {
+	handle / {
+		root * /srv
+		rewrite * /index.html
+		file_server
+	}
+	handle /privacy {
+		root * /srv
+		rewrite * /privacy.html
+		file_server
+	}
+}
+
 {$BELKA_DOMAIN} {
 	handle /oauth/google/* {
 		reverse_proxy 127.0.0.1:8080
 	}
+	import pages
 	handle {
 		respond 404
 	}
@@ -13,6 +28,7 @@
 	handle /oauth/google/* {
 		reverse_proxy 127.0.0.1:8081
 	}
+	import pages
 	handle {
 		respond 404
 	}

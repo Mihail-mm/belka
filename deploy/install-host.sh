@@ -21,6 +21,8 @@ done
 install -d -m 0755 /opt/belka /opt/belka-edge /var/lib/belka /etc/belka
 install -m 0644 "$repo_dir/deploy/edge-compose.yml" /opt/belka-edge/compose.yml
 install -m 0644 "$repo_dir/deploy/Caddyfile" /opt/belka-edge/Caddyfile
+install -d -m 0755 /opt/belka-edge/site
+install -m 0644 "$repo_dir"/deploy/site/*.html /opt/belka-edge/site/
 install -m 0644 "$repo_dir/deploy/production-compose.yml" /opt/belka/compose.yml
 install -m 0755 "$repo_dir/deploy/belka-deploy" /usr/local/sbin/belka-deploy
 install -m 0755 "$repo_dir/deploy/belka-backup" /usr/local/sbin/belka-backup
