@@ -20,7 +20,10 @@ done
 
 install -d -m 0755 /opt/belka /opt/belka-edge /var/lib/belka /etc/belka
 install -m 0644 "$repo_dir/deploy/edge-compose.yml" /opt/belka-edge/compose.yml
-install -m 0644 "$repo_dir/deploy/Caddyfile" /opt/belka-edge/Caddyfile
+install -d -m 0755 /opt/belka-edge/caddy
+install -m 0644 "$repo_dir/deploy/Caddyfile" /opt/belka-edge/caddy/Caddyfile
+# Earlier installs kept the Caddyfile next to compose.yml.
+rm -f /opt/belka-edge/Caddyfile
 install -d -m 0755 /opt/belka-edge/site
 install -m 0644 "$repo_dir"/deploy/site/*.html /opt/belka-edge/site/
 install -m 0644 "$repo_dir/deploy/production-compose.yml" /opt/belka/compose.yml
