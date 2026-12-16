@@ -188,8 +188,10 @@ volumes.
 Google sign-in redirects back to the bot over HTTPS, so the VPS serves two names:
 `BELKA_DOMAIN` for production and `BELKA_STAGING_DOMAIN` for staging. One Caddy
 container (Compose project `belka-edge`, `/opt/belka-edge`) obtains Let's Encrypt
-certificates for both and forwards only `/oauth/google/*` to the matching bot;
-every other path, including `/readyz`, answers `404`.
+certificates for both and forwards only `/oauth/google/*` to the matching bot. It also
+serves the home page (`/`) and the privacy policy (`/privacy`) from `deploy/site/`,
+which the Google consent screen requires; every other path, including `/readyz`,
+answers `404`.
 
 1. Create DNS A records for both names pointing to the VPS address.
 2. Allow inbound TCP 80 (certificate issuance) and 443. With ufw:
@@ -204,10 +206,11 @@ every other path, including `/readyz`, answers `404`.
    ```sh
    curl -sS https://BELKA_DOMAIN/oauth/google/check; echo
    curl -sS -o /dev/null -w '%{http_code}\n' https://BELKA_DOMAIN/readyz
+   curl -sS -o /dev/null -w '%{http_code}\n' https://BELKA_DOMAIN/privacy
    ```
 
    The first prints the bot's `404 page not found` (Caddy reached the bot), the
-   second prints Caddy's `404` with an empty body.
+   second prints Caddy's `404` with an empty body, the third `200`.
    Repeat with `BELKA_STAGING_DOMAIN`. Caddy logs: `sudo docker logs belka-edge-caddy-1`.
 
 ## Google Calendar
@@ -226,6 +229,10 @@ account. Repeat steps 1–3 for each environment.
 1. In [Google Cloud Console](https://console.cloud.google.com/) create a project and
    enable the **Google Calendar API** (APIs & Services → Library).
 2. Configure the OAuth consent screen (Google Auth Platform):
+   - Branding: app name, support email, home page `https://BELKA_DOMAIN/`, privacy
+     policy `https://BELKA_DOMAIN/privacy`, authorized domain — the registered domain
+     of `BELKA_DOMAIN`. Google does not publish the app without the two links; the
+     staging project uses the same production links.
    - Audience: **External**, then **Publish app** so the status is **In production**.
      In "Testing" Google expires refresh tokens after 7 days.
    - Data access: add the scopes

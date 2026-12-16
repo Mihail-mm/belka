@@ -12,6 +12,7 @@ services:
       BELKA_STAGING_DOMAIN: ${BELKA_STAGING_DOMAIN:?set BELKA_STAGING_DOMAIN in /etc/belka/runtime.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./site:/srv:ro
       - caddy-data:/data
       - caddy-config:/config
     logging:
