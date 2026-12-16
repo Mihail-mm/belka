@@ -7,12 +7,15 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
+	"github.com/google/uuid"
 
+	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 )
 
@@ -147,6 +150,10 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 	cmd := command(msg.Text, b.usernames)
 	v, browse := browseView(cmd)
 	switch {
+	case len(msg.Photo) > 0 || msg.Video != nil:
+		resp, err = b.handlers.Message(ctx, userID, mediaMessage(msg))
+	case msg.ForwardOrigin != nil && msg.Text != "":
+		resp, err = b.handlers.Message(ctx, userID, gtd.Message{Content: msg.Text, MessageID: msg.ID, Forward: forwardOf(msg.ForwardOrigin)})
 	case msg.Voice != nil:
 		resp, err = b.handlers.Voice(ctx, userID, msg.Voice.FileID, msg.Voice.FileSize, msg.ID)
 	case cmd == "/start":
@@ -175,6 +182,48 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 		resp, err = b.handlers.Unsupported(ctx, userID)
 	}
 	b.respond(ctx, userID, 0, resp, err)
+}
+
+// mediaMessage describes a photo or a video for capturing; of a photo's sizes the
+// largest, which Telegram lists last, is kept.
+func mediaMessage(msg *models.Message) gtd.Message {
+	m := gtd.Message{Content: msg.Caption, MessageID: msg.ID, MediaGroupID: msg.MediaGroupID}
+	if len(msg.Photo) > 0 {
+		m.Media = &gtd.Media{Kind: gtd.MediaPhoto, FileID: msg.Photo[len(msg.Photo)-1].FileID}
+	} else {
+		m.Media = &gtd.Media{Kind: gtd.MediaVideo, FileID: msg.Video.FileID}
+	}
+	if msg.ForwardOrigin != nil {
+		m.Forward = forwardOf(msg.ForwardOrigin)
+	}
+	return m
+}
+
+// forwardOf names where a forwarded message came from; a public channel's post also
+// gets its link.
+func forwardOf(o *models.MessageOrigin) gtd.Forward {
+	switch o.Type {
+	case models.MessageOriginTypeUser:
+		u := o.MessageOriginUser.SenderUser
+		name := strings.TrimSpace(u.FirstName + " " + u.LastName)
+		if u.Username != "" {
+			name += " (@" + u.Username + ")"
+		}
+		return gtd.Forward{From: name}
+	case models.MessageOriginTypeHiddenUser:
+		return gtd.Forward{From: o.MessageOriginHiddenUser.SenderUserName}
+	case models.MessageOriginTypeChat:
+		return gtd.Forward{From: o.MessageOriginChat.SenderChat.Title}
+	case models.MessageOriginTypeChannel:
+		c := o.MessageOriginChannel
+		f := gtd.Forward{From: c.Chat.Title}
+		if c.Chat.Username != "" {
+			f.URL = "https://t.me/" + c.Chat.Username + "/" + strconv.Itoa(c.MessageID)
+		}
+		return f
+	default:
+		return gtd.Forward{}
+	}
 }
 
 // command returns the command name ("/start") if text is a command addressed to this bot:
@@ -234,10 +283,17 @@ func (b *Bot) respond(ctx context.Context, chatID int64, messageID int, resp Res
 
 // send sends a new message. A Prompt is sent with ForceReply, so the client opens
 // a reply to it, and its ID is recorded: only replies to it answer the dialog.
+// A caption question is sent and recorded the same way.
 func (b *Bot) send(ctx context.Context, chatID int64, r Reply) {
+	if len(r.Media) > 0 {
+		if err := b.sendMedia(ctx, chatID, r.Media); err != nil {
+			b.logger.Error("send media", "telegram_user_id", chatID, "err", err)
+		}
+		return
+	}
 	params := &bot.SendMessageParams{ChatID: chatID, Text: r.Text}
 	switch {
-	case r.Prompt:
+	case r.Prompt || r.CaptionFor != uuid.Nil:
 		params.ReplyMarkup = &models.ForceReply{ForceReply: true}
 	case len(r.Keyboard) > 0:
 		params.ReplyMarkup = inlineKeyboard(r.Keyboard)
@@ -252,6 +308,38 @@ func (b *Bot) send(ctx context.Context, chatID int64, r Reply) {
 			b.logger.Error("record prompt", "telegram_user_id", chatID, "err", err)
 		}
 	}
+	if r.CaptionFor != uuid.Nil {
+		if err := b.handlers.CaptionPrompted(ctx, chatID, r.CaptionFor, msg.ID); err != nil {
+			b.logger.Error("record caption prompt", "telegram_user_id", chatID, "err", err)
+		}
+	}
+}
+
+// sendMedia sends photos and videos by their file IDs: one as itself, several as an album.
+func (b *Bot) sendMedia(ctx context.Context, chatID int64, media []gtd.Media) error {
+	if len(media) == 1 {
+		return b.sendOneMedia(ctx, chatID, media[0])
+	}
+	group := make([]models.InputMedia, 0, len(media))
+	for _, m := range media {
+		if m.Kind == gtd.MediaVideo {
+			group = append(group, &models.InputMediaVideo{Media: m.FileID})
+		} else {
+			group = append(group, &models.InputMediaPhoto{Media: m.FileID})
+		}
+	}
+	_, err := b.api.SendMediaGroup(ctx, &bot.SendMediaGroupParams{ChatID: chatID, Media: group})
+	return err
+}
+
+func (b *Bot) sendOneMedia(ctx context.Context, chatID int64, m gtd.Media) error {
+	file := &models.InputFileString{Data: m.FileID}
+	if m.Kind == gtd.MediaVideo {
+		_, err := b.api.SendVideo(ctx, &bot.SendVideoParams{ChatID: chatID, Video: file})
+		return err
+	}
+	_, err := b.api.SendPhoto(ctx, &bot.SendPhotoParams{ChatID: chatID, Photo: file})
+	return err
 }
 
 // edit replaces a message's text and buttons; without Keyboard the buttons are removed.

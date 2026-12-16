@@ -23,6 +23,7 @@ type Entry struct {
 	DueAt        time.Time // calendar
 	DueAllDay    bool      // calendar
 	ReadOnly     bool      // calendar: an event of the user's main Google calendar
+	HasMedia     bool      // the item holds photos or videos
 	WaitingFor   string    // waiting
 	WaitingSince time.Time // waiting
 	// WaitingExpectedAt is the local midnight of the day the answer is expected; zero if none.
@@ -61,6 +62,7 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.id, i.content, coalesce(c.name, ''), coalesce(p.title, ''),
 		       i.due_at, i.due_all_day, i.google_calendar IS NOT DISTINCT FROM 'primary',
+		       EXISTS (SELECT 1 FROM item_media m WHERE m.item_id = i.id),
 		       coalesce(i.waiting_for, ''), i.waiting_since, i.waiting_expected_at
 		FROM items i
 		LEFT JOIN contexts c ON c.id = i.context_id
@@ -79,7 +81,7 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 			e                      Entry
 			due, waiting, expected *time.Time
 		)
-		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.ReadOnly,
+		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.ReadOnly, &e.HasMedia,
 			&e.WaitingFor, &waiting, &expected)
 		if due != nil {
 			e.DueAt = *due

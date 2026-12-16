@@ -17,8 +17,20 @@ import (
 // clarifying like /inbox.
 const processInboxData = "ib"
 
-// notification renders a reminder of any kind.
-func notification(r scheduler.Reminder, now time.Time) (Reply, error) {
+// notification renders a reminder: an item's photos and videos go before its text.
+func notification(r scheduler.Reminder, now time.Time) ([]Reply, error) {
+	reply, err := notificationText(r, now)
+	if err != nil {
+		return nil, err
+	}
+	if len(r.Media) == 0 {
+		return []Reply{reply}, nil
+	}
+	return []Reply{{Media: r.Media}, reply}, nil
+}
+
+// notificationText renders a reminder of any kind.
+func notificationText(r scheduler.Reminder, now time.Time) (Reply, error) {
 	switch r.Kind {
 	case scheduler.KindItemDue:
 		return reminderMessage(r, now)
@@ -68,17 +80,31 @@ func reminderMessage(r scheduler.Reminder, now time.Time) (Reply, error) {
 
 // Notify sends a reminder; it implements scheduler.Notifier.
 func (b *Bot) Notify(ctx context.Context, r scheduler.Reminder) error {
-	reply, err := notification(r, time.Now())
+	replies, err := notification(r, time.Now())
 	if err != nil {
 		return err
 	}
-	_, err = b.api.SendMessage(ctx, &bot.SendMessageParams{
-		ChatID:      r.TelegramID, // a private chat's ID is the user's ID
+	for _, reply := range replies {
+		err := b.sendReminderPart(ctx, r.TelegramID, reply)
+		if errors.Is(err, bot.ErrorForbidden) {
+			return scheduler.ErrRecipientGone
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sendReminderPart sends one message of a reminder; a private chat's ID is the user's ID.
+func (b *Bot) sendReminderPart(ctx context.Context, chatID int64, reply Reply) error {
+	if len(reply.Media) > 0 {
+		return b.sendMedia(ctx, chatID, reply.Media)
+	}
+	_, err := b.api.SendMessage(ctx, &bot.SendMessageParams{
+		ChatID:      chatID,
 		Text:        reply.Text,
 		ReplyMarkup: inlineKeyboard(reply.Keyboard),
 	})
-	if errors.Is(err, bot.ErrorForbidden) {
-		return scheduler.ErrRecipientGone
-	}
 	return err
 }

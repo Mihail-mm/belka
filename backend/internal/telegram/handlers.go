@@ -28,6 +28,10 @@ type Identity interface {
 type GTD interface {
 	CaptureText(ctx context.Context, userID uuid.UUID, content string) (uuid.UUID, error)
 	CaptureVoice(ctx context.Context, userID uuid.UUID, fileID string, messageID int) (uuid.UUID, error)
+	CaptureMessage(ctx context.Context, userID uuid.UUID, m gtd.Message) (id uuid.UUID, created bool, err error)
+	SetCaptionPrompt(ctx context.Context, userID, itemID uuid.UUID, promptID int) error
+	Caption(ctx context.Context, userID uuid.UUID, promptID int, text string) (bool, error)
+	Media(ctx context.Context, userID, itemID uuid.UUID) ([]gtd.Media, error)
 	OldestInbox(ctx context.Context, userID uuid.UUID) (gtd.Item, error)
 	Item(ctx context.Context, userID, itemID uuid.UUID) (gtd.Item, error)
 	Contexts(ctx context.Context, userID uuid.UUID) ([]gtd.Context, error)
@@ -90,6 +94,12 @@ type Reply struct {
 	// Prompt asks for a free-text answer: the message is sent with ForceReply,
 	// and its ID is reported back with Handlers.Prompted. Only in Response.Send.
 	Prompt bool
+	// CaptionFor asks for the caption of the item: sent with ForceReply, its ID is
+	// reported back with Handlers.CaptionPrompted. Only in Response.Send.
+	CaptionFor uuid.UUID
+	// Media are photos and videos sent as their own message, without Text.
+	// Only in Response.Send.
+	Media []gtd.Media
 }
 
 // Response is what the bot does in answer to an update.
@@ -113,12 +123,18 @@ type Handlers struct {
 	voice    bool   // voice messages are transcribed
 	google   Google // nil: Google Calendar is off
 	now      func() time.Time
+	// albumWait is how long media without a caption waits for the other messages of
+	// its album, one of which may carry the caption, before the caption is asked for.
+	albumWait time.Duration
 }
 
 // NewHandlers returns Handlers using the given services; voice tells whether voice messages
 // are transcribed, and a nil google turns Google Calendar off.
 func NewHandlers(id Identity, g GTD, s Settings, d Dialogs, voice bool, google Google) *Handlers {
-	return &Handlers{identity: id, gtd: g, settings: s, dialogs: d, voice: voice, google: google, now: time.Now}
+	return &Handlers{
+		identity: id, gtd: g, settings: s, dialogs: d, voice: voice, google: google, now: time.Now,
+		albumWait: 1500 * time.Millisecond,
+	}
 }
 
 // user returns the registered user, or ok == false if the Telegram account is not registered.
@@ -167,7 +183,7 @@ func (h *Handlers) Inbox(ctx context.Context, telegramID int64) (Response, error
 	if err != nil {
 		return Response{}, err
 	}
-	return send(next), nil
+	return send(next...), nil
 }
 
 // Cancel stops clarifying.
@@ -191,6 +207,15 @@ func (h *Handlers) Text(ctx context.Context, telegramID int64, text string, repl
 	}
 	if strings.HasPrefix(text, "/") {
 		return send(Reply{Text: i18n.T(u.Locale, i18n.UnknownCommand)}), nil
+	}
+	if replyTo != 0 {
+		captioned, err := h.gtd.Caption(ctx, u.ID, replyTo, text)
+		if err != nil {
+			return Response{}, err
+		}
+		if captioned {
+			return send(Reply{Text: i18n.T(u.Locale, i18n.Captured)}), nil
+		}
 	}
 	d, err := h.dialogs.Load(ctx, u.ID)
 	if err != nil {
@@ -244,7 +269,7 @@ func (h *Handlers) Unsupported(ctx context.Context, telegramID int64) (Response,
 		return startFirst(err)
 	}
 	if h.voice {
-		return send(Reply{Text: i18n.T(u.Locale, i18n.TextAndVoice)}), nil
+		return send(Reply{Text: i18n.T(u.Locale, i18n.Supported)}), nil
 	}
 	return send(Reply{Text: i18n.T(u.Locale, i18n.OnlyText)}), nil
 }
@@ -296,6 +321,8 @@ func (h *Handlers) Callback(ctx context.Context, telegramID int64, data string) 
 		return h.showPage(ctx, u, data)
 	case strings.HasPrefix(data, donePrefix):
 		return h.complete(ctx, u, data)
+	case strings.HasPrefix(data, showMediaPrefix):
+		return h.showMedia(ctx, u, data)
 	case strings.HasPrefix(data, contextsPrefix):
 		return h.manageContext(ctx, u, data)
 	case strings.HasPrefix(data, settingsPrefix):

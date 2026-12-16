@@ -53,15 +53,16 @@ const (
 const maxShownContent = 300
 
 // nextInboxItem asks the first question about the oldest Inbox item, or reports inbox zero.
-func (h *Handlers) nextInboxItem(ctx context.Context, u identity.User) (Reply, error) {
+// The item's photos and videos go first, so the question stays the last message.
+func (h *Handlers) nextInboxItem(ctx context.Context, u identity.User) ([]Reply, error) {
 	item, err := h.gtd.OldestInbox(ctx, u.ID)
 	if errors.Is(err, gtd.ErrInboxEmpty) {
-		return Reply{Text: i18n.T(u.Locale, i18n.InboxEmpty)}, nil
+		return []Reply{{Text: i18n.T(u.Locale, i18n.InboxEmpty)}}, nil
 	}
 	if err != nil {
-		return Reply{}, err
+		return nil, err
 	}
-	return ask(u, item, qActionable), nil
+	return h.withMedia(ctx, u.ID, item.ID, ask(u, item, qActionable))
 }
 
 // ask renders a yes/no question about item.
@@ -74,7 +75,7 @@ func ask(u identity.User, item gtd.Item, q question) Reply {
 		return questionPrefix + string(q) + ":" + answer + ":" + encodeID(item.ID)
 	}
 	return Reply{
-		Text:     shown(item.Content) + "\n\n" + i18n.T(u.Locale, questionText[q]),
+		Text:     itemText(item) + "\n\n" + i18n.T(u.Locale, questionText[q]),
 		Keyboard: [][]Button{{{Text: yes, Data: data(answerYes)}, {Text: no, Data: data(answerNo)}}},
 	}
 }
@@ -312,9 +313,9 @@ func (h *Handlers) decide(ctx context.Context, u identity.User, item gtd.Item, d
 		return Response{}, err
 	}
 	if fromButton {
-		return Response{Replace: &moved, Send: []Reply{next}}, nil
+		return Response{Replace: &moved, Send: next}, nil
 	}
-	return send(moved, next), nil
+	return send(append([]Reply{moved}, next...)...), nil
 }
 
 // contextChoice asks to pick a context for item, two buttons per row.
@@ -331,7 +332,7 @@ func (h *Handlers) contextChoice(ctx context.Context, u identity.User, item gtd.
 		btn := Button{Text: c.Name, Data: contextPrefix + encodeID(c.ID) + ":" + encodeID(item.ID)}
 		rows[len(rows)-1] = append(rows[len(rows)-1], btn)
 	}
-	return Reply{Text: shown(item.Content) + "\n\n" + i18n.T(u.Locale, i18n.AskContext), Keyboard: rows}, nil
+	return Reply{Text: itemText(item) + "\n\n" + i18n.T(u.Locale, i18n.AskContext), Keyboard: rows}, nil
 }
 
 // openInboxItem loads the item and reports whether it is still waiting to be clarified.

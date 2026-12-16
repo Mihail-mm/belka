@@ -50,5 +50,5 @@ func TestVoiceOff(t *testing.T) {
 	wantText(t, last(x.must(x.h.Unsupported(t.Context(), tgUser))), en(i18n.OnlyText))
 
 	x.h.voice = true
-	wantText(t, last(x.must(x.h.Unsupported(t.Context(), tgUser))), en(i18n.TextAndVoice))
+	wantText(t, last(x.must(x.h.Unsupported(t.Context(), tgUser))), en(i18n.Supported))
 }

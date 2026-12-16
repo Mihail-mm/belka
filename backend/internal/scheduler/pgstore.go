@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/rituals"
 )
@@ -57,7 +58,9 @@ func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder
 		       CASE WHEN r.kind = 'daily_review' THEN
 		           (SELECT count(*) FROM items x
 		            WHERE x.user_id = r.user_id AND x.list = 'inbox' AND x.completed_at IS NULL)
-		       ELSE 0 END`+
+		       ELSE 0 END,
+		       (SELECT coalesce(array_agg(m.kind ORDER BY m.message_id), '{}') FROM item_media m WHERE m.item_id = i.id),
+		       (SELECT coalesce(array_agg(m.file_id ORDER BY m.message_id), '{}') FROM item_media m WHERE m.item_id = i.id)`+
 		deliverable+` AND r.fire_at <= $1
 		ORDER BY r.fire_at, r.id
 		LIMIT $2`, now, limit)
@@ -73,10 +76,16 @@ func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder
 			content    *string
 			dueAt      *time.Time
 			expectedAt *time.Time
+			mediaKinds []string
+			mediaFiles []string
 		)
 		if err := row.Scan(&r.ID, &r.Kind, &telegramID, &locale, &r.Timezone,
-			&itemID, &content, &dueAt, &r.DueAllDay, &r.ReadOnly, &r.WaitingFor, &expectedAt, &r.InboxCount); err != nil {
+			&itemID, &content, &dueAt, &r.DueAllDay, &r.ReadOnly, &r.WaitingFor, &expectedAt, &r.InboxCount,
+			&mediaKinds, &mediaFiles); err != nil {
 			return Reminder{}, err
+		}
+		for i, kind := range mediaKinds {
+			r.Media = append(r.Media, gtd.Media{Kind: kind, FileID: mediaFiles[i]})
 		}
 		if itemID != nil {
 			r.ItemID, r.ItemContent = *itemID, *content

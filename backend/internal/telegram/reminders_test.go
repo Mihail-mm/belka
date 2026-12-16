@@ -17,7 +17,7 @@ func TestReminderMessageInTheUsersLanguageAndTimezone(t *testing.T) {
 		DueAt: time.Date(2026, 12, 25, 10, 30, 0, 0, time.UTC), // 14:30 in Tbilisi
 	}
 	r.Kind = scheduler.KindItemDue
-	msg, err := notification(r, time.Date(2026, 12, 25, 10, 30, 0, 0, time.UTC))
+	msg, err := notificationText(r, time.Date(2026, 12, 25, 10, 30, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestDailyNudgeStartsClarifying(t *testing.T) {
 	u := x.registered()
 	x.capture(u, "call mom")
 
-	msg, err := notification(scheduler.Reminder{Kind: rituals.KindDaily, Locale: i18n.EN, InboxCount: 1}, time.Now())
+	msg, err := notificationText(scheduler.Reminder{Kind: rituals.KindDaily, Locale: i18n.EN, InboxCount: 1}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestEmptyInboxNudgeHasNoButtons(t *testing.T) {
 	}{
 		{scheduler.Reminder{Kind: rituals.KindDaily, Locale: i18n.RU}, i18n.DailyNudgeEmpty},
 	} {
-		msg, err := notification(c.r, time.Now())
+		msg, err := notificationText(c.r, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +88,7 @@ func TestEmptyInboxNudgeHasNoButtons(t *testing.T) {
 			t.Errorf("%s: %+v, want %q without buttons", c.r.Kind, msg, i18n.T(i18n.RU, c.want))
 		}
 	}
-	if _, err := notification(scheduler.Reminder{Kind: "no_such_kind"}, time.Now()); err == nil {
+	if _, err := notificationText(scheduler.Reminder{Kind: "no_such_kind"}, time.Now()); err == nil {
 		t.Error("an unknown kind is rendered")
 	}
 }

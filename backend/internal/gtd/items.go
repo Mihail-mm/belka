@@ -35,6 +35,7 @@ type Item struct {
 	List    List
 	Content string
 	Done    bool
+	Forward Forward
 }
 
 // Context is where a next action can be done (Home, Calls, ...).
@@ -43,16 +44,23 @@ type Context struct {
 	Name string
 }
 
-// OldestInbox returns the oldest open Inbox item, or ErrInboxEmpty. A voice message
-// still being transcribed has no content yet, so it is skipped.
-func (s *Service) OldestInbox(ctx context.Context, userID uuid.UUID) (Item, error) {
+// itemColumns are the columns scanItem reads.
+const itemColumns = `id, list, content, completed_at IS NOT NULL, coalesce(forward_from, ''), coalesce(forward_url, '')`
+
+func scanItem(row pgx.Row) (Item, error) {
 	var it Item
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, list, content, completed_at IS NOT NULL FROM items
-		WHERE user_id = $1 AND list = 'inbox' AND completed_at IS NULL AND transcription <> 'pending'
+	err := row.Scan(&it.ID, &it.List, &it.Content, &it.Done, &it.Forward.From, &it.Forward.URL)
+	return it, err
+}
+
+// OldestInbox returns the oldest open Inbox item, or ErrInboxEmpty. An item without
+// content yet (a voice message being transcribed, media waiting for its caption) is skipped.
+func (s *Service) OldestInbox(ctx context.Context, userID uuid.UUID) (Item, error) {
+	it, err := scanItem(s.pool.QueryRow(ctx, `
+		SELECT `+itemColumns+` FROM items
+		WHERE user_id = $1 AND list = 'inbox' AND completed_at IS NULL AND content <> ''
 		ORDER BY created_at, id
-		LIMIT 1`, userID,
-	).Scan(&it.ID, &it.List, &it.Content, &it.Done)
+		LIMIT 1`, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrInboxEmpty
 	}
@@ -64,10 +72,8 @@ func (s *Service) OldestInbox(ctx context.Context, userID uuid.UUID) (Item, erro
 
 // Item returns one of the user's items, or ErrNotFound.
 func (s *Service) Item(ctx context.Context, userID, itemID uuid.UUID) (Item, error) {
-	var it Item
-	err := s.pool.QueryRow(ctx,
-		`SELECT id, list, content, completed_at IS NOT NULL FROM items WHERE id = $1 AND user_id = $2`, itemID, userID,
-	).Scan(&it.ID, &it.List, &it.Content, &it.Done)
+	it, err := scanItem(s.pool.QueryRow(ctx,
+		`SELECT `+itemColumns+` FROM items WHERE id = $1 AND user_id = $2`, itemID, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
