@@ -55,6 +55,7 @@ func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder
 		SELECT r.id, r.kind, ui.external_id, u.locale, u.timezone,
 		       i.id, i.content, i.due_at, coalesce(i.due_all_day, false), i.google_calendar IS NOT DISTINCT FROM 'primary',
 		       coalesce(i.waiting_for, ''), i.waiting_expected_at,
+		       coalesce(i.google_meeting_url, ''), coalesce(i.google_location, ''),
 		       CASE WHEN r.kind = 'daily_review' THEN
 		           (SELECT count(*) FROM items x
 		            WHERE x.user_id = r.user_id AND x.list = 'inbox' AND x.completed_at IS NULL)
@@ -80,7 +81,8 @@ func (s *PGStore) Due(ctx context.Context, now time.Time, limit int) ([]Reminder
 			mediaFiles []string
 		)
 		if err := row.Scan(&r.ID, &r.Kind, &telegramID, &locale, &r.Timezone,
-			&itemID, &content, &dueAt, &r.DueAllDay, &r.ReadOnly, &r.WaitingFor, &expectedAt, &r.InboxCount,
+			&itemID, &content, &dueAt, &r.DueAllDay, &r.ReadOnly, &r.WaitingFor, &expectedAt,
+			&r.MeetingURL, &r.Location, &r.InboxCount,
 			&mediaKinds, &mediaFiles); err != nil {
 			return Reminder{}, err
 		}

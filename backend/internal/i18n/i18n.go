@@ -90,6 +90,7 @@ const (
 	Completed           Key = "completed"             // format: item content
 	NoNextAction        Key = "no_next_action"
 	ReminderDue         Key = "reminder_due"       // format: date, content
+	JoinCall            Key = "join_call"          // the button opening a Google event's video call
 	FollowupDue         Key = "followup_due"       // format: expected by, content, who
 	FollowupPostponed   Key = "followup_postponed" // format: date, content
 	PostponeDay         Key = "postpone_day"
@@ -306,6 +307,7 @@ var catalog = map[Locale]map[Key]string{
 		Completed:           "✓ Выполнено: «%s»",
 		NoNextAction:        "⚠ — нет следующего действия",
 		ReminderDue:         "⏰ Напоминание: %s — %s",
+		JoinCall:            "🎥 Подключиться",
 		FollowupDue:         "⏳ Ждём к %s: %s — %s. Получено?",
 		FollowupPostponed:   "⏰ Напомню %s: %s",
 		PostponeDay:         "+1 день",
@@ -484,6 +486,7 @@ var catalog = map[Locale]map[Key]string{
 		Completed:           "✓ Done: “%s”",
 		NoNextAction:        "⚠ — no next action",
 		ReminderDue:         "⏰ Reminder: %s — %s",
+		JoinCall:            "🎥 Join the call",
 		FollowupDue:         "⏳ Expected by %s: %s — %s. Received?",
 		FollowupPostponed:   "⏰ I'll remind you on %s: %s",
 		PostponeDay:         "+1 day",

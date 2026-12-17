@@ -226,3 +226,26 @@ func TestTagsMigrationRollsBack(t *testing.T) {
 		t.Fatalf("migrate up after rollback: %v", err)
 	}
 }
+
+// 00014 rolls back with event details in place, and applies again.
+func TestEventDetailsMigrationRollsBack(t *testing.T) {
+	pool, provider := freshSchema(t)
+	ctx := t.Context()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, locale) VALUES ('00000000-0000-7000-8000-000000000001', 'en');
+		INSERT INTO items (id, user_id, list, content, source, google_meeting_url, google_location, google_description) VALUES
+			('00000000-0000-7000-8000-000000000002', '00000000-0000-7000-8000-000000000001', 'inbox', 'standup', 'text',
+			 'https://zoom.us/j/1', 'Room 4', 'Agenda');`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 13); err != nil {
+		t.Fatalf("roll back to 00013: %v", err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate up after rollback: %v", err)
+	}
+}

@@ -200,7 +200,7 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 	if len(entries) == 0 {
 		b.WriteString("\n" + i18n.T(u.Locale, i18n.ListEmpty))
 	}
-	var done, shows []Button
+	var done, shows, calls []Button
 	for i, e := range entries {
 		if v == viewNext && (i == 0 || e.ContextName != entries[i-1].ContextName) {
 			if i > 0 {
@@ -216,9 +216,13 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 		if e.Cover != nil {
 			shows = append(shows, Button{Text: "🖼 " + n, Data: showMediaPrefix + encodeID(e.ID)})
 		}
+		if e.MeetingURL != "" {
+			calls = append(calls, Button{Text: "🎥 " + n, URL: e.MeetingURL})
+		}
 	}
 
 	keyboard := append(buttonRows(done), buttonRows(shows)...)
+	keyboard = append(keyboard, buttonRows(calls)...)
 	if nav := navRow(v, page, more); nav != nil {
 		keyboard = append(keyboard, nav)
 	}
@@ -240,6 +244,9 @@ func entryLine(u identity.User, v view, e gtd.Entry, now time.Time, loc *time.Lo
 	content := shorten(e.Content, maxListedContent)
 	if e.Cover != nil {
 		content = "🖼 " + content
+	}
+	if e.MeetingURL != "" {
+		content = "🎥 " + content
 	}
 	switch v {
 	case viewNext:

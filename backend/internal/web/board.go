@@ -30,6 +30,7 @@ type cardJSON struct {
 	DueAt             *time.Time `json:"due_at"`
 	DueAllDay         bool       `json:"due_all_day"`
 	ReadOnly          bool       `json:"read_only"`
+	MeetingURL        string     `json:"meeting_url,omitempty"`
 	WaitingFor        string     `json:"waiting_for,omitempty"`
 	WaitingSince      *time.Time `json:"waiting_since"`
 	WaitingExpectedAt *time.Time `json:"waiting_expected_at"`
@@ -75,7 +76,7 @@ func (s *Server) mediaOf(userID, itemID uuid.UUID, n int, m gtd.Media) mediaJSON
 func (s *Server) card(userID uuid.UUID, e gtd.Entry) cardJSON {
 	c := cardJSON{
 		ID: e.ID, Content: e.Content, ContextName: e.ContextName, ProjectTitle: e.ProjectTitle,
-		DueAt: optionalTime(e.DueAt), DueAllDay: e.DueAllDay, ReadOnly: e.ReadOnly,
+		DueAt: optionalTime(e.DueAt), DueAllDay: e.DueAllDay, ReadOnly: e.ReadOnly, MeetingURL: e.MeetingURL,
 		WaitingFor: e.WaitingFor, WaitingSince: optionalTime(e.WaitingSince),
 		WaitingExpectedAt: optionalTime(e.WaitingExpectedAt), Comments: e.Comments, Tags: e.Tags,
 	}
@@ -152,7 +153,8 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request, sess Session) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// item returns what the card dialog adds to a card: the forward, all media and the comments.
+// item returns what the card dialog adds to a card: the forward, the Google event's
+// details, all media and the comments.
 func (s *Server) item(w http.ResponseWriter, r *http.Request, sess Session) {
 	id, ok := itemID(w, r)
 	if !ok {
@@ -191,5 +193,6 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request, sess Session) {
 		"id": it.ID, "list": it.List, "content": it.Content, "done": it.Done,
 		"forward_from": it.Forward.From, "forward_url": it.Forward.URL, "media": links,
 		"comments": commentsJSON(comments), "tags": tags, "properties": propertiesJSON(props),
+		"meeting_url": it.Event.MeetingURL, "location": it.Event.Location, "description": it.Event.Description,
 	})
 }

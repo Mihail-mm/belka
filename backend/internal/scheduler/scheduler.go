@@ -34,6 +34,9 @@ type Reminder struct {
 	DueAllDay   bool
 	ReadOnly    bool // an event of the user's main Google calendar: it cannot be completed
 	Media       []gtd.Media
+	// Of an item pulled from Google: its event's video call and place; empty if none.
+	MeetingURL string
+	Location   string
 	// Of a waiting follow-up: whom the item waits for and the day the answer is expected.
 	WaitingFor        string
 	WaitingExpectedAt time.Time

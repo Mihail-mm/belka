@@ -53,7 +53,7 @@
 | GET | `/api/v1/config` | — (no sign-in) | `{ bot_username }` for the Login Widget |
 | GET | `/api/v1/me` | — | `{ locale, timezone }` |
 | GET | `/api/v1/board` | filter, all optional: `time_by=created\|due`, `from`, `to` (`YYYY-MM-DD` in the user's timezone, `to` inclusive; `due` is a calendar date or a waiting item's expected day, items without one are left out), `source=text,voice,media,google,forwarded`, `context=<id>,…`, `project=<id>,…`, `tag=a,b` (all of them), `prop=key:value` (repeated, all of them), `q` (in the text or a comment), `has=media,comments`; `422 invalid_filter` | `{ lists: { inbox, next, waiting, calendar, someday, notes: { cards: Card[], more } }, projects, contexts, tags, properties }`, at most 300 cards a column; `tags` are all the user's tags, `properties` each key used with its values (`{ key: [values] }`) |
-| GET | `/api/v1/items/{id}` | — | `{ id, list, content, done, forward_from, forward_url, media: Media[], comments: Comment[], tags: string[], properties: Property[] }`, comments oldest first |
+| GET | `/api/v1/items/{id}` | — | `{ id, list, content, done, forward_from, forward_url, meeting_url, location, description, media: Media[], comments: Comment[], tags: string[], properties: Property[] }`, comments oldest first; `meeting_url` (the video call), `location` and `description` (plain text) come from the Google event the item was pulled from, empty otherwise |
 | POST | `/api/v1/items` | `{ content }` | `201 { id }` in the Inbox |
 | POST | `/api/v1/items/{id}/complete` | — | `204`; next, waiting and calendar items (others: move `done_now`) |
 | POST | `/api/v1/items/{id}/move` | `{ decision }`: `Decision` below plus `{"type":"inbox"}`; days as `expected_on` / `due_on` (`YYYY-MM-DD`), a calendar item's time as `due_time` (`HH:MM`, none = all day), all in the user's timezone | `204`; `409 not_open` / `read_only` / `context_not_found`, `422 invalid_decision` |
@@ -65,7 +65,7 @@
 | PUT | `/api/v1/items/{id}/properties` | `{ properties: Property[] }` | `200 { properties }` sorted by key; `422 invalid_property` for an empty or repeated key |
 | GET | `/api/v1/media/{user}/{item}/{n}?exp&sig[&thumb=1]` | — (signed link, 1 h) | the file from Telegram; `Range` passes through; `413 file_too_large` over the Bot API's 20 MB |
 
-`Card`: `{ id, content, context_name?, project_title?, due_at, due_all_day, read_only, waiting_for?, waiting_since, waiting_expected_at, comments, tags, cover: Media | null }`; `comments` is how many the item has; `tags` are its tags.
+`Card`: `{ id, content, context_name?, project_title?, due_at, due_all_day, read_only, meeting_url?, waiting_for?, waiting_since, waiting_expected_at, comments, tags, cover: Media | null }`; `comments` is how many the item has; `tags` are its tags; `meeting_url` is the video call of the Google event the card was pulled from.
 `Property`: `{ key, value }`. Tags also come from the text: a `#word` in a message to the bot, a caption or a card added on the board tags the item.
 `Comment`: `{ id, body, created_at, edited_at | null }`.
 `Media`: `{ kind: "photo" | "video", url, thumb_url | null }` — signed links, because `<img>` and `<video>` cannot send the bearer token.

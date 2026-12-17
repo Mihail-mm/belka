@@ -36,6 +36,15 @@ type Item struct {
 	Content string
 	Done    bool
 	Forward Forward
+	Event   EventDetails
+}
+
+// EventDetails is what the Google event an item was pulled from says besides its title
+// and time; empty for other items.
+type EventDetails struct {
+	MeetingURL  string // the video call
+	Location    string
+	Description string
 }
 
 // Context is where a next action can be done (Home, Calls, ...).
@@ -45,11 +54,13 @@ type Context struct {
 }
 
 // itemColumns are the columns scanItem reads.
-const itemColumns = `id, list, content, completed_at IS NOT NULL, coalesce(forward_from, ''), coalesce(forward_url, '')`
+const itemColumns = `id, list, content, completed_at IS NOT NULL, coalesce(forward_from, ''), coalesce(forward_url, ''),
+	coalesce(google_meeting_url, ''), coalesce(google_location, ''), coalesce(google_description, '')`
 
 func scanItem(row pgx.Row) (Item, error) {
 	var it Item
-	err := row.Scan(&it.ID, &it.List, &it.Content, &it.Done, &it.Forward.From, &it.Forward.URL)
+	err := row.Scan(&it.ID, &it.List, &it.Content, &it.Done, &it.Forward.From, &it.Forward.URL,
+		&it.Event.MeetingURL, &it.Event.Location, &it.Event.Description)
 	return it, err
 }
 

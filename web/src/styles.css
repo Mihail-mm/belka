@@ -444,6 +444,10 @@ a {
   color: var(--warn);
 }
 
+.prop .description {
+  white-space: pre-wrap;
+}
+
 .comments {
   display: flex;
   flex-direction: column;

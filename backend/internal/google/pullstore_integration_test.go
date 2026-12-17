@@ -268,6 +268,50 @@ func TestApplyPullBelkaCalendar(t *testing.T) {
 	}
 }
 
+// An event's call link, place and description follow it; a change of only those keeps
+// the reminder as it is.
+func TestApplyPullEventDetails(t *testing.T) {
+	f := newPullFixture(t)
+	ctx := t.Context()
+	start := f.now.Add(24 * time.Hour)
+	event := RemoteEvent{
+		ID: "standup", Summary: "standup", Start: start,
+		MeetingURL: "https://zoom.us/j/1", Location: "Room 4", Description: "Agenda",
+	}
+	f.apply(f.batch(calendarPrimary, f.now, event))
+	it, ok := f.byEvent(calendarPrimary, "standup")
+	if !ok {
+		t.Fatal("the event made no item")
+	}
+	details := func() (meeting, location, description *string, reminder uuid.UUID) {
+		t.Helper()
+		if err := f.pool.QueryRow(ctx, `
+			SELECT i.google_meeting_url, i.google_location, i.google_description, r.id
+			FROM items i JOIN reminders r ON r.item_id = i.id AND r.sent_at IS NULL
+			WHERE i.id = $1`, it.id,
+		).Scan(&meeting, &location, &description, &reminder); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	meeting, location, description, reminder := details()
+	if *meeting != event.MeetingURL || *location != "Room 4" || *description != "Agenda" {
+		t.Fatalf("details = %q, %q, %q", *meeting, *location, *description)
+	}
+
+	event.MeetingURL, event.Location, event.Description = "https://meet.google.com/abc", "", ""
+	if !f.apply(f.batch(calendarPrimary, time.Now(), event)) {
+		t.Fatal("changed details reported no change")
+	}
+	meeting, location, description, kept := details()
+	if *meeting != event.MeetingURL || location != nil || description != nil {
+		t.Fatalf("details = %v, %v, %v; want the new link and no place or description", *meeting, location, description)
+	}
+	if kept != reminder {
+		t.Fatal("a change of the details only replaced the reminder")
+	}
+}
+
 // A push that ends after the listing started is newer than what the pull read.
 func TestApplyPullSkipsItemsPushedMeanwhile(t *testing.T) {
 	f := newPullFixture(t)

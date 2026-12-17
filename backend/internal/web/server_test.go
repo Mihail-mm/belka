@@ -370,7 +370,7 @@ func TestBoard(t *testing.T) {
 		Cover: &gtd.Media{Kind: gtd.MediaVideo, FileID: "clip", ThumbFileID: "clip-thumb"},
 	}}
 	x.gtd.lists[gtd.ListCalendar] = []gtd.Entry{{
-		ID: uuid.New(), Content: "team sync", ReadOnly: true,
+		ID: uuid.New(), Content: "team sync", ReadOnly: true, MeetingURL: "https://zoom.us/j/1",
 		DueAt: time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC),
 	}}
 	x.gtd.media[photoItem] = []gtd.Media{*x.gtd.lists[gtd.ListNext][0].Cover}
@@ -398,7 +398,7 @@ func TestBoard(t *testing.T) {
 		t.Fatalf("next card = %+v", next)
 	}
 	cal := board.Lists["calendar"].Cards[0]
-	if !cal.ReadOnly || cal.DueAt == nil || cal.Cover != nil {
+	if !cal.ReadOnly || cal.DueAt == nil || cal.Cover != nil || cal.MeetingURL != "https://zoom.us/j/1" {
 		t.Fatalf("calendar card = %+v", cal)
 	}
 
@@ -447,6 +447,24 @@ func TestMediaLinks(t *testing.T) {
 
 	if r := x.do("POST", "/api/v1/items/"+id.String()+"/send-media", x.token, nil); r.Code != http.StatusNoContent || len(x.telegram.sent[tgOwner]) != 2 {
 		t.Fatalf("send-media = %d, sent %v", r.Code, x.telegram.sent)
+	}
+}
+
+func TestItemEventDetails(t *testing.T) {
+	x := newAPIHarness(t)
+	id := uuid.New()
+	x.gtd.items[id] = gtd.Item{
+		ID: id, List: gtd.ListCalendar, Content: "standup",
+		Event: gtd.EventDetails{MeetingURL: "https://zoom.us/j/1", Location: "Room 4", Description: "Agenda"},
+	}
+	var item struct {
+		MeetingURL  string `json:"meeting_url"`
+		Location    string
+		Description string
+	}
+	x.do("GET", "/api/v1/items/"+id.String(), x.token, nil).decode(t, &item)
+	if item.MeetingURL != "https://zoom.us/j/1" || item.Location != "Room 4" || item.Description != "Agenda" {
+		t.Fatalf("item = %+v", item)
 	}
 }
 

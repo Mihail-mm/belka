@@ -91,7 +91,7 @@ func TestPGStoreDueAndMarkSent(t *testing.T) {
 	}
 }
 
-func TestPGStoreDueCarriesItemMedia(t *testing.T) {
+func TestPGStoreDueCarriesItemMediaAndEvent(t *testing.T) {
 	pool := postgrestest.Open(t)
 	ctx := t.Context()
 	u, err := identity.NewService(pool, noWake{}).RegisterTelegram(ctx, rand.Int64(), i18n.EN)
@@ -112,6 +112,11 @@ func TestPGStoreDueCarriesItemMedia(t *testing.T) {
 	if err := g.Clarify(ctx, u.ID, itemID, gtd.Calendar{DueAt: time.Now().Add(-time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE items SET google_meeting_url = 'https://zoom.us/j/1', google_location = 'Studio' WHERE id = $1`, itemID,
+	); err != nil {
+		t.Fatal(err)
+	}
 
 	r, ok := dueFor(t, NewPGStore(pool), itemID)
 	if !ok {
@@ -119,6 +124,9 @@ func TestPGStoreDueCarriesItemMedia(t *testing.T) {
 	}
 	if len(r.Media) != 2 || r.Media[0] != photo || r.Media[1] != video {
 		t.Fatalf("media = %+v, want in message order", r.Media)
+	}
+	if r.MeetingURL != "https://zoom.us/j/1" || r.Location != "Studio" {
+		t.Fatalf("event details = %q, %q", r.MeetingURL, r.Location)
 	}
 }
 
