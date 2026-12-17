@@ -25,7 +25,7 @@ export interface Placed {
   list: ListName;
 }
 
-export function BoardView({ onSignedOut }: { onSignedOut: () => void }) {
+export function BoardView({ googleCalendar, onSignedOut }: { googleCalendar: boolean; onSignedOut: () => void }) {
   const { t } = useEnv();
   const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState("");
@@ -34,6 +34,7 @@ export function BoardView({ onSignedOut }: { onSignedOut: () => void }) {
   const [asking, setAsking] = useState<{ placed: Placed; target: "next" | "waiting" | "calendar" | "projects" } | null>(null);
   const [filters, setFilters] = useState<Filters>(() => fromQuery(window.location.search));
   const [showFilters, setShowFilters] = useState(() => isFiltered(filters));
+  const [syncing, setSyncing] = useState(false);
 
   // A click opens the card; a drag starts only after the pointer moves, and on a
   // touch screen after a long press, so the columns still scroll.
@@ -82,6 +83,12 @@ export function BoardView({ onSignedOut }: { onSignedOut: () => void }) {
     return ok;
   };
 
+  const syncCalendar = async () => {
+    setSyncing(true);
+    await run(api.syncCalendar);
+    setSyncing(false);
+  };
+
   const move = (placed: Placed, decision: Decision) => run(() => api.move(placed.card.id, decision));
 
   // moveTo answers a drop or a "Move to" press: some columns ask a question first.
@@ -112,6 +119,11 @@ export function BoardView({ onSignedOut }: { onSignedOut: () => void }) {
         <button className={isFiltered(filters) ? "active" : undefined} onClick={() => setShowFilters((s) => !s)}>
           {t.filters.title}
         </button>
+        {googleCalendar && (
+          <button title={t.syncGoogleTitle} disabled={syncing} onClick={() => void syncCalendar()}>
+            {syncing ? "⟳ …" : t.syncGoogle}
+          </button>
+        )}
         <button className="link" onClick={() => api.signOut().finally(onSignedOut)}>
           {t.signOut}
         </button>

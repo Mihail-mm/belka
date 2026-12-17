@@ -5,6 +5,7 @@ package google
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -181,6 +182,21 @@ func TestClaimPull(t *testing.T) {
 	}
 }
 
+// A manual pull claims the user's account whether it is due or not.
+func TestClaimUserPull(t *testing.T) {
+	f := newPullFixture(t)
+	ctx := t.Context()
+	for range 2 { // the second time the account is not due
+		j, err := f.store.ClaimUserPull(ctx, f.user.ID)
+		if err != nil || j.AccountID != f.account.ID || j.Owner.UserID != f.user.ID || j.CalendarID != "belka-cal" {
+			t.Fatalf("ClaimUserPull = %+v, %v", j, err)
+		}
+	}
+	if _, err := f.store.ClaimUserPull(ctx, uuid.New()); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("ClaimUserPull of a user without a connection = %v, want ErrNotConnected", err)
+	}
+}
+
 func TestApplyPullBelkaCalendar(t *testing.T) {
 	f := newPullFixture(t)
 	ctx := t.Context()
@@ -309,6 +325,29 @@ func TestApplyPullEventDetails(t *testing.T) {
 	}
 	if kept != reminder {
 		t.Fatal("a change of the details only replaced the reminder")
+	}
+}
+
+// A manual pull during the background one: both see a new event, one item is made.
+func TestConcurrentPullsMakeOneItem(t *testing.T) {
+	f := newPullFixture(t)
+	for i := range 20 {
+		b := f.batch(calendarPrimary, f.now, RemoteEvent{ID: fmt.Sprintf("new-%d", i), Summary: "standup", Start: f.now.Add(time.Hour)})
+		errs := make(chan error, 2)
+		for range 2 {
+			go func() {
+				_, err := f.store.ApplyPull(context.Background(), b)
+				errs <- err
+			}()
+		}
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Fatalf("pull %d: %v", i, err)
+			}
+		}
+	}
+	if n := f.count(`source = 'google'`); n != 20 {
+		t.Fatalf("%d items, want one per event", n)
 	}
 }
 

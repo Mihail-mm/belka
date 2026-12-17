@@ -85,8 +85,22 @@ func (s *Server) config(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) me(w http.ResponseWriter, _ *http.Request, sess Session) {
-	writeJSON(w, http.StatusOK, map[string]string{
-		"locale":   string(sess.User.Locale),
-		"timezone": sess.User.Timezone,
+	writeJSON(w, http.StatusOK, map[string]any{
+		"locale":          string(sess.User.Locale),
+		"timezone":        sess.User.Timezone,
+		"google_calendar": s.calendar != nil,
 	})
+}
+
+// syncCalendar reads the user's Google calendars into Belka at once.
+func (s *Server) syncCalendar(w http.ResponseWriter, r *http.Request, sess Session) {
+	if s.calendar == nil {
+		problem(w, http.StatusNotFound, "google_off", "Google Calendar is off on this server.")
+		return
+	}
+	if err := s.calendar.PullNow(r.Context(), sess.User.ID); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

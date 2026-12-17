@@ -21,6 +21,8 @@ type fakePullStore struct {
 	batches  []PullBatch
 	changed  bool
 	accounts map[uuid.UUID]uuid.UUID // user ID → connection ID
+	owner    Owner                   // of ClaimUserPull's job
+	sealed   []byte
 }
 
 func (s *fakePullStore) ClaimPull(context.Context) (PullJob, error) {
@@ -30,6 +32,15 @@ func (s *fakePullStore) ClaimPull(context.Context) (PullJob, error) {
 	j := s.jobs[0]
 	s.jobs = s.jobs[1:]
 	return j, nil
+}
+
+// ClaimUserPull serves the user's connected account as h.job.
+func (s *fakePullStore) ClaimUserPull(_ context.Context, userID uuid.UUID) (PullJob, error) {
+	accountID, ok := s.accounts[userID]
+	if !ok {
+		return PullJob{}, ErrNotConnected
+	}
+	return PullJob{AccountID: accountID, Owner: s.owner, CalendarID: "belka-cal", SealedToken: s.sealed}, nil
 }
 
 func (s *fakePullStore) MissingEvents(_ context.Context, b PullBatch) ([]string, error) {
@@ -107,7 +118,10 @@ func newPullHarness(t *testing.T) *pullHarness {
 			AccountID: uuid.New(), CalendarID: "belka-cal", SealedToken: sealed,
 		},
 	}
-	h.store = &fakePullStore{missing: map[string][]string{}, accounts: map[uuid.UUID]uuid.UUID{h.job.Owner.UserID: h.job.AccountID}}
+	h.store = &fakePullStore{
+		missing: map[string][]string{}, accounts: map[uuid.UUID]uuid.UUID{h.job.Owner.UserID: h.job.AccountID},
+		owner: h.job.Owner, sealed: sealed,
+	}
 	h.puller = NewPuller(h.store, h.calendars, cipher, h.waker, h.messenger, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	h.puller.now = func() time.Time { return h.now }
 	return h
@@ -199,5 +213,34 @@ func TestPullUnreadableTokenDisconnects(t *testing.T) {
 
 	if len(h.messenger.sent) != 1 || !strings.Contains(h.messenger.sent[0].text, i18n.T(i18n.EN, i18n.GoogleRevokeManually)) {
 		t.Fatalf("sent = %+v, want GoogleLost with the manual revoke hint", h.messenger.sent)
+	}
+}
+
+func TestPullNow(t *testing.T) {
+	h := newPullHarness(t)
+	h.calendars.events["primary"] = []RemoteEvent{{ID: "p1", Summary: "standup", Start: h.now.Add(time.Hour)}}
+	h.store.changed = true
+
+	if err := h.puller.PullNow(t.Context(), h.job.Owner.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.store.batches) != 2 || len(h.store.batches[1].Events) != 1 || h.waker.woken != 1 {
+		t.Fatalf("batches = %+v, woken = %d; want both calendars read and the scheduler woken", h.store.batches, h.waker.woken)
+	}
+
+	if err := h.puller.PullNow(t.Context(), uuid.New()); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("PullNow of a user without a connection = %v, want ErrNotConnected", err)
+	}
+}
+
+func TestPullNowAccessLost(t *testing.T) {
+	h := newPullHarness(t)
+	h.calendars.err = ErrAccessLost
+
+	if err := h.puller.PullNow(t.Context(), h.job.Owner.UserID); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("PullNow = %v, want ErrNotConnected", err)
+	}
+	if _, ok := h.store.accounts[h.job.Owner.UserID]; ok || len(h.messenger.sent) != 1 {
+		t.Fatalf("accounts = %v, sent = %v; want the connection forgotten and the user told", h.store.accounts, h.messenger.sent)
 	}
 }

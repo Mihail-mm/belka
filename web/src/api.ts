@@ -76,6 +76,7 @@ export interface Comment {
 export interface Me {
   locale: "ru" | "en";
   timezone: string;
+  google_calendar: boolean; // the server syncs with Google Calendar
 }
 
 // Decision is where a card goes; days and times are the user's local ones.
@@ -140,4 +141,5 @@ export const api = {
   setTags: (id: string, tags: string[]) => call<{ tags: string[] }>("PUT", `/items/${id}/tags`, { tags }),
   setProperties: (id: string, properties: Property[]) =>
     call<{ properties: Property[] }>("PUT", `/items/${id}/properties`, { properties }),
+  syncCalendar: () => call<void>("POST", "/calendar/sync"),
 };
