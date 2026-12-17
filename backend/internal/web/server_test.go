@@ -58,6 +58,7 @@ type fakeGTD struct {
 	items    map[uuid.UUID]gtd.Item
 	media    map[uuid.UUID][]gtd.Media
 	moves    map[uuid.UUID]gtd.Decision
+	comments map[uuid.UUID][]gtd.Comment // by item
 	captured []string
 }
 
@@ -102,14 +103,49 @@ func (f *fakeGTD) CaptureText(_ context.Context, _ uuid.UUID, content string) (u
 	return uuid.New(), nil
 }
 
-func (f *fakeGTD) SetNotes(_ context.Context, userID, itemID uuid.UUID, notes string) error {
+func (f *fakeGTD) Comments(_ context.Context, userID, itemID uuid.UUID) ([]gtd.Comment, error) {
 	if err := f.mine(userID, itemID); err != nil {
-		return err
+		return nil, err
 	}
-	it := f.items[itemID]
-	it.Notes = notes
-	f.items[itemID] = it
-	return nil
+	return f.comments[itemID], nil
+}
+
+func (f *fakeGTD) AddComment(_ context.Context, userID, itemID uuid.UUID, body string) (gtd.Comment, error) {
+	if err := f.mine(userID, itemID); err != nil {
+		return gtd.Comment{}, err
+	}
+	if strings.TrimSpace(body) == "" {
+		return gtd.Comment{}, gtd.ErrEmptyContent
+	}
+	c := gtd.Comment{ID: uuid.New(), Body: body, CreatedAt: authNow}
+	f.comments[itemID] = append(f.comments[itemID], c)
+	return c, nil
+}
+
+func (f *fakeGTD) EditComment(_ context.Context, userID, commentID uuid.UUID, body string) (gtd.Comment, error) {
+	for itemID, comments := range f.comments {
+		for n, c := range comments {
+			if c.ID == commentID && userID == f.owner {
+				edited := authNow
+				comments[n].Body, comments[n].EditedAt = body, &edited
+				f.comments[itemID] = comments
+				return comments[n], nil
+			}
+		}
+	}
+	return gtd.Comment{}, gtd.ErrCommentNotFound
+}
+
+func (f *fakeGTD) DeleteComment(_ context.Context, userID, commentID uuid.UUID) error {
+	for itemID, comments := range f.comments {
+		for n, c := range comments {
+			if c.ID == commentID && userID == f.owner {
+				f.comments[itemID] = append(comments[:n], comments[n+1:]...)
+				return nil
+			}
+		}
+	}
+	return gtd.ErrCommentNotFound
 }
 
 func (f *fakeGTD) Complete(_ context.Context, userID, itemID uuid.UUID) error {
@@ -174,6 +210,7 @@ func newAPIHarness(t *testing.T) *apiHarness {
 	g := &fakeGTD{
 		owner: owner, lists: map[gtd.List][]gtd.Entry{}, items: map[uuid.UUID]gtd.Item{},
 		media: map[uuid.UUID][]gtd.Media{}, moves: map[uuid.UUID]gtd.Decision{},
+		comments: map[uuid.UUID][]gtd.Comment{},
 	}
 	tg := &fakeTelegram{fileServer: files.URL, sent: map[int64][]gtd.Media{}}
 	users := fakeUsers{tgOwner: {ID: owner, Locale: i18n.EN, Timezone: "Asia/Tbilisi"}}
@@ -274,7 +311,7 @@ func TestBoard(t *testing.T) {
 	x := newAPIHarness(t)
 	photoItem := uuid.New()
 	x.gtd.lists[gtd.ListNext] = []gtd.Entry{{
-		ID: photoItem, Content: "receipt", ContextName: "Home", HasNotes: true,
+		ID: photoItem, Content: "receipt", ContextName: "Home", Comments: 2,
 		Cover: &gtd.Media{Kind: gtd.MediaVideo, FileID: "clip", ThumbFileID: "clip-thumb"},
 	}}
 	x.gtd.lists[gtd.ListCalendar] = []gtd.Entry{{
@@ -297,7 +334,7 @@ func TestBoard(t *testing.T) {
 		t.Fatalf("board = %s", r.Body)
 	}
 	next := board.Lists["next"].Cards[0]
-	if next.ContextName != "Home" || !next.HasNotes || next.Cover == nil || next.Cover.Kind != "video" || next.Cover.ThumbURL == nil {
+	if next.ContextName != "Home" || next.Comments != 2 || next.Cover == nil || next.Cover.Kind != "video" || next.Cover.ThumbURL == nil {
 		t.Fatalf("next card = %+v", next)
 	}
 	cal := board.Lists["calendar"].Cards[0]
@@ -315,18 +352,20 @@ func TestMediaLinks(t *testing.T) {
 	x := newAPIHarness(t)
 	id := uuid.New()
 	x.gtd.items[id] = gtd.Item{
-		ID: id, List: gtd.ListInbox, Content: "trip", Notes: "tickets",
+		ID: id, List: gtd.ListInbox, Content: "trip",
 		Forward: gtd.Forward{From: "Go News", URL: "https://t.me/gonews/7"},
 	}
 	x.gtd.media[id] = []gtd.Media{{Kind: gtd.MediaPhoto, FileID: "pic"}, {Kind: gtd.MediaVideo, FileID: "big-clip", ThumbFileID: "big-thumb"}}
 
+	x.gtd.comments[id] = []gtd.Comment{{ID: uuid.New(), Body: "tickets", CreatedAt: authNow}}
+
 	var item struct {
-		Notes       string
+		Comments    []commentJSON
 		ForwardFrom string `json:"forward_from"`
 		Media       []mediaJSON
 	}
 	x.do("GET", "/api/v1/items/"+id.String(), x.token, nil).decode(t, &item)
-	if item.Notes != "tickets" || item.ForwardFrom != "Go News" || len(item.Media) != 2 {
+	if len(item.Comments) != 1 || item.Comments[0].Body != "tickets" || item.ForwardFrom != "Go News" || len(item.Media) != 2 {
 		t.Fatalf("item = %+v", item)
 	}
 
@@ -361,12 +400,6 @@ func TestItemChanges(t *testing.T) {
 		t.Fatalf("add = %d %v", r.Code, x.gtd.captured)
 	}
 	x.do("POST", "/api/v1/items", x.token, map[string]string{"content": " "}).wantProblem(t, http.StatusUnprocessableEntity, "empty_content")
-
-	if r := x.do("PATCH", path, x.token, map[string]string{"notes": "passport"}); r.Code != http.StatusNoContent || x.gtd.items[id].Notes != "passport" {
-		t.Fatalf("notes = %d %q", r.Code, x.gtd.items[id].Notes)
-	}
-	x.do("PATCH", "/api/v1/items/"+uuid.New().String(), x.token, map[string]string{"notes": "x"}).wantProblem(t, http.StatusNotFound, "not_found")
-	x.do("PATCH", "/api/v1/items/not-a-uuid", x.token, map[string]string{"notes": "x"}).wantProblem(t, http.StatusNotFound, "not_found")
 
 	move := func(d map[string]any) result {
 		return x.do("POST", path+"/move", x.token, map[string]any{"decision": d})
@@ -429,4 +462,36 @@ func TestDecisions(t *testing.T) {
 			t.Errorf("%s was accepted", bad)
 		}
 	}
+}
+
+func TestComments(t *testing.T) {
+	x := newAPIHarness(t)
+	id := uuid.New()
+	x.gtd.items[id] = gtd.Item{ID: id, List: gtd.ListInbox, Content: "trip"}
+	path := "/api/v1/items/" + id.String() + "/comments"
+
+	var added commentJSON
+	r := x.do("POST", path, x.token, map[string]string{"body": "passport"})
+	if r.Code != http.StatusCreated {
+		t.Fatalf("add = %d %s", r.Code, r.Body)
+	}
+	r.decode(t, &added)
+	if added.Body != "passport" || added.EditedAt != nil {
+		t.Fatalf("added = %+v", added)
+	}
+	x.do("POST", path, x.token, map[string]string{"body": " "}).wantProblem(t, http.StatusUnprocessableEntity, "empty_content")
+	x.do("POST", "/api/v1/items/"+uuid.New().String()+"/comments", x.token, map[string]string{"body": "x"}).wantProblem(t, http.StatusNotFound, "not_found")
+
+	var edited commentJSON
+	x.do("PATCH", "/api/v1/comments/"+added.ID.String(), x.token, map[string]string{"body": "passport, tickets"}).decode(t, &edited)
+	if edited.Body != "passport, tickets" || edited.EditedAt == nil {
+		t.Fatalf("edited = %+v", edited)
+	}
+	x.do("PATCH", "/api/v1/comments/"+uuid.New().String(), x.token, map[string]string{"body": "x"}).wantProblem(t, http.StatusNotFound, "not_found")
+	x.do("PATCH", "/api/v1/comments/not-a-uuid", x.token, map[string]string{"body": "x"}).wantProblem(t, http.StatusNotFound, "not_found")
+
+	if r := x.do("DELETE", "/api/v1/comments/"+added.ID.String(), x.token, nil); r.Code != http.StatusNoContent || len(x.gtd.comments[id]) != 0 {
+		t.Fatalf("delete = %d, left %v", r.Code, x.gtd.comments[id])
+	}
+	x.do("DELETE", "/api/v1/comments/"+added.ID.String(), x.token, nil).wantProblem(t, http.StatusNotFound, "not_found")
 }

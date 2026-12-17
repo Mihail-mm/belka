@@ -24,7 +24,7 @@ type Entry struct {
 	DueAllDay    bool      // calendar
 	ReadOnly     bool      // calendar: an event of the user's main Google calendar
 	Cover        *Media    // the item's first photo or video; nil without media
-	HasNotes     bool
+	Comments     int       // how many comments the item has
 	WaitingFor   string    // waiting
 	WaitingSince time.Time // waiting
 	// WaitingExpectedAt is the local midnight of the day the answer is expected; zero if none.
@@ -64,7 +64,8 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.id, i.content, coalesce(c.name, ''), coalesce(p.title, ''),
 		       i.due_at, i.due_all_day, i.google_calendar IS NOT DISTINCT FROM 'primary',
-		       m.kind, m.file_id, coalesce(m.thumb_file_id, ''), i.notes <> '',
+		       m.kind, m.file_id, coalesce(m.thumb_file_id, ''),
+		       (SELECT count(*) FROM item_comments WHERE item_id = i.id),
 		       coalesce(i.waiting_for, ''), i.waiting_since, i.waiting_expected_at
 		FROM items i
 		LEFT JOIN contexts c ON c.id = i.context_id
@@ -89,7 +90,7 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 			coverThumb             string
 		)
 		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.ReadOnly,
-			&coverKind, &coverFile, &coverThumb, &e.HasNotes, &e.WaitingFor, &waiting, &expected)
+			&coverKind, &coverFile, &coverThumb, &e.Comments, &e.WaitingFor, &waiting, &expected)
 		if coverKind != nil {
 			e.Cover = &Media{Kind: *coverKind, FileID: *coverFile, ThumbFileID: coverThumb}
 		}

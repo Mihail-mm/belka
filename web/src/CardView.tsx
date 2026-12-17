@@ -34,7 +34,7 @@ export function CardView({ placed, onOpen, onComplete, overlay }: Props) {
       <div className="content">{card.content || "…"}</div>
       <Meta placed={placed} now={now} />
       <footer>
-        {card.has_notes && <span title={t.notes}>📝</span>}
+        {card.comments > 0 && <span title={t.comments}>💬 {card.comments}</span>}
         {card.read_only && <span className="muted">{t.readOnly}</span>}
         {!card.read_only && onComplete && (
           <button

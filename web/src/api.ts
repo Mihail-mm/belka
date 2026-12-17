@@ -19,7 +19,7 @@ export interface Card {
   waiting_for?: string;
   waiting_since: string | null;
   waiting_expected_at: string | null;
-  has_notes: boolean;
+  comments: number;
   cover: Media | null;
 }
 
@@ -45,10 +45,17 @@ export interface Item {
   list: ListName | "trash";
   content: string;
   done: boolean;
-  notes: string;
   forward_from: string;
   forward_url: string;
   media: Media[];
+  comments: Comment[];
+}
+
+export interface Comment {
+  id: string;
+  body: string;
+  created_at: string;
+  edited_at: string | null;
 }
 
 export interface Me {
@@ -109,8 +116,10 @@ export const api = {
   board: () => call<Board>("GET", "/board"),
   item: (id: string) => call<Item>("GET", `/items/${id}`),
   add: (content: string) => call<{ id: string }>("POST", "/items", { content }),
-  setNotes: (id: string, notes: string) => call<void>("PATCH", `/items/${id}`, { notes }),
   complete: (id: string) => call<void>("POST", `/items/${id}/complete`),
   move: (id: string, decision: Decision) => call<void>("POST", `/items/${id}/move`, { decision }),
   sendMedia: (id: string) => call<void>("POST", `/items/${id}/send-media`),
+  addComment: (itemId: string, body: string) => call<Comment>("POST", `/items/${itemId}/comments`, { body }),
+  editComment: (id: string, body: string) => call<Comment>("PATCH", `/comments/${id}`, { body }),
+  deleteComment: (id: string) => call<void>("DELETE", `/comments/${id}`),
 };

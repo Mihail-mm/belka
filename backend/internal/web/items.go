@@ -28,29 +28,6 @@ func (s *Server) addItem(w http.ResponseWriter, r *http.Request, sess Session) {
 	writeJSON(w, http.StatusCreated, map[string]uuid.UUID{"id": id})
 }
 
-// editItem replaces the notes: {"notes": "..."}.
-func (s *Server) editItem(w http.ResponseWriter, r *http.Request, sess Session) {
-	id, ok := itemID(w, r)
-	if !ok {
-		return
-	}
-	var body struct {
-		Notes *string `json:"notes"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	if body.Notes == nil {
-		problem(w, http.StatusUnprocessableEntity, "invalid_request", "Only notes can be changed.")
-		return
-	}
-	if err := s.gtd.SetNotes(r.Context(), sess.User.ID, id, *body.Notes); err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // completeItem marks a next action, waiting-for or calendar item done; other lists
 // are done with the move "done_now".
 func (s *Server) completeItem(w http.ResponseWriter, r *http.Request, sess Session) {

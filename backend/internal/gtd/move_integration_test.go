@@ -139,34 +139,6 @@ func TestMoveRefusesClosedAndReadOnlyItems(t *testing.T) {
 	}
 }
 
-func TestNotes(t *testing.T) {
-	pool := postgrestest.Open(t)
-	s := NewService(pool, &wakes{})
-	userID := newUser(t, pool)
-	ctx := t.Context()
-
-	id := capture(t, s, userID, "trip")
-	capture(t, s, userID, "plain")
-	if err := s.SetNotes(ctx, userID, id, "passport, tickets"); err != nil {
-		t.Fatal(err)
-	}
-	item, err := s.Item(ctx, userID, id)
-	if err != nil || item.Notes != "passport, tickets" {
-		t.Fatalf("item = %+v, %v", item, err)
-	}
-	if err := s.SetNotes(ctx, newUser(t, pool), id, "x"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("another user's item: err = %v", err)
-	}
-
-	entries, _, err := s.ListPage(ctx, userID, ListInbox, 0, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 2 || !entries[0].HasNotes || entries[1].HasNotes {
-		t.Fatalf("inbox entries = %+v, want only the first with notes", entries)
-	}
-}
-
 func TestEntryCoverIsTheFirstMedia(t *testing.T) {
 	pool := postgrestest.Open(t)
 	s := NewService(pool, &wakes{})

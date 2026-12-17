@@ -37,7 +37,10 @@ type GTD interface {
 	Item(ctx context.Context, userID, itemID uuid.UUID) (gtd.Item, error)
 	Media(ctx context.Context, userID, itemID uuid.UUID) ([]gtd.Media, error)
 	CaptureText(ctx context.Context, userID uuid.UUID, content string) (uuid.UUID, error)
-	SetNotes(ctx context.Context, userID, itemID uuid.UUID, notes string) error
+	Comments(ctx context.Context, userID, itemID uuid.UUID) ([]gtd.Comment, error)
+	AddComment(ctx context.Context, userID, itemID uuid.UUID, body string) (gtd.Comment, error)
+	EditComment(ctx context.Context, userID, commentID uuid.UUID, body string) (gtd.Comment, error)
+	DeleteComment(ctx context.Context, userID, commentID uuid.UUID) error
 	Complete(ctx context.Context, userID, itemID uuid.UUID) error
 	Move(ctx context.Context, userID, itemID uuid.UUID, d gtd.Decision) error
 }
@@ -93,10 +96,12 @@ func (s *Server) Routes(mux interface{ Handle(string, http.Handler) }) {
 	signedIn("GET /api/v1/board", s.board)
 	signedIn("GET /api/v1/items/{id}", s.item)
 	signedIn("POST /api/v1/items", s.addItem)
-	signedIn("PATCH /api/v1/items/{id}", s.editItem)
 	signedIn("POST /api/v1/items/{id}/complete", s.completeItem)
 	signedIn("POST /api/v1/items/{id}/move", s.moveItem)
 	signedIn("POST /api/v1/items/{id}/send-media", s.sendMedia)
+	signedIn("POST /api/v1/items/{id}/comments", s.addComment)
+	signedIn("PATCH /api/v1/comments/{id}", s.editComment)
+	signedIn("DELETE /api/v1/comments/{id}", s.deleteComment)
 }
 
 // withSession passes the request on with the session of its bearer token.
@@ -132,6 +137,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, gtd.ErrNotFound):
 		problem(w, http.StatusNotFound, "not_found", "No such item.")
+	case errors.Is(err, gtd.ErrCommentNotFound):
+		problem(w, http.StatusNotFound, "not_found", "No such comment.")
 	case errors.Is(err, gtd.ErrNotOpen):
 		problem(w, http.StatusConflict, "not_open", "The item is already done or deleted.")
 	case errors.Is(err, gtd.ErrReadOnly):

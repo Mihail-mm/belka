@@ -3,6 +3,7 @@ import { api, type Item, type Media } from "./api";
 import type { Placed } from "./Board";
 import { dayPassed, formatDay, formatDue, isOverdue } from "./dates";
 import { useEnv } from "./env";
+import { Comments } from "./Comments";
 import { columns, type Column } from "./moves";
 
 interface Props {
@@ -16,22 +17,11 @@ interface Props {
 export function CardDialog({ placed, onClose, onMove, onComplete, onError }: Props) {
   const { t } = useEnv();
   const [item, setItem] = useState<Item | null>(null);
-  const [notes, setNotes] = useState("");
-  const [savedNotes, setSavedNotes] = useState("");
   const [sent, setSent] = useState(false);
 
   useEffect(() => {
-    api.item(placed.card.id).then((it) => {
-      setItem(it);
-      setNotes(it.notes);
-      setSavedNotes(it.notes);
-    }, onError);
+    api.item(placed.card.id).then(setItem, onError);
   }, [placed.card.id, onError]);
-
-  const saveNotes = () => {
-    if (notes === savedNotes) return;
-    api.setNotes(placed.card.id, notes).then(() => setSavedNotes(notes), onError);
-  };
 
   const openInTelegram = () => api.sendMedia(placed.card.id).then(() => setSent(true), onError);
 
@@ -54,19 +44,7 @@ export function CardDialog({ placed, onClose, onMove, onComplete, onError }: Pro
           </div>
         )}
         {sent && <p className="muted">{t.sentToTelegram}</p>}
-        <section className="notes">
-          <h3>
-            {t.notes} {notes !== savedNotes ? "" : savedNotes && <span className="muted">· {t.saved}</span>}
-          </h3>
-          <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            onBlur={saveNotes}
-            placeholder={t.notesPlaceholder}
-            aria-label={t.notes}
-            rows={6}
-          />
-        </section>
+        {item && <Comments itemId={item.id} initial={item.comments} onError={onError} />}
         {!placed.card.read_only && (
           <>
             <div className="move-to">
