@@ -116,9 +116,11 @@ export function BoardView({ onSignedOut }: { onSignedOut: () => void }) {
         {dragged && <TrashZone />}
         <DragOverlay dropAnimation={null}>{dragged && <CardView placed={dragged} overlay />}</DragOverlay>
       </DndContext>
-      {opened && (
+      {opened && board && (
         <CardDialog
           placed={opened}
+          tagOptions={board.tags}
+          propertyOptions={board.properties}
           onClose={() => {
             setOpened(null);
             void reload(); // the comments may have changed

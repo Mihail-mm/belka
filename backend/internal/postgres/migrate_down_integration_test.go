@@ -202,3 +202,27 @@ func TestCommentsMigrationKeepsNotes(t *testing.T) {
 		t.Fatalf("notes after rollback = %q, %v", notes, err)
 	}
 }
+
+// 00013 rolls back with tags and properties in place, and applies again.
+func TestTagsMigrationRollsBack(t *testing.T) {
+	pool, provider := freshSchema(t)
+	ctx := t.Context()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, locale) VALUES ('00000000-0000-7000-8000-000000000001', 'en');
+		INSERT INTO items (id, user_id, list, content, source) VALUES
+			('00000000-0000-7000-8000-000000000002', '00000000-0000-7000-8000-000000000001', 'inbox', 'trip', 'text');
+		INSERT INTO item_tags VALUES ('00000000-0000-7000-8000-000000000002', 'travel');
+		INSERT INTO item_properties VALUES ('00000000-0000-7000-8000-000000000002', 'area', 'Work');`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 12); err != nil {
+		t.Fatalf("roll back to 00012: %v", err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate up after rollback: %v", err)
+	}
+}

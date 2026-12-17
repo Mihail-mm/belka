@@ -33,6 +33,7 @@ type cardJSON struct {
 	WaitingSince      *time.Time `json:"waiting_since"`
 	WaitingExpectedAt *time.Time `json:"waiting_expected_at"`
 	Comments          int        `json:"comments"`
+	Tags              []string   `json:"tags"`
 	Cover             *mediaJSON `json:"cover"`
 }
 
@@ -75,7 +76,7 @@ func (s *Server) card(userID uuid.UUID, e gtd.Entry) cardJSON {
 		ID: e.ID, Content: e.Content, ContextName: e.ContextName, ProjectTitle: e.ProjectTitle,
 		DueAt: optionalTime(e.DueAt), DueAllDay: e.DueAllDay, ReadOnly: e.ReadOnly,
 		WaitingFor: e.WaitingFor, WaitingSince: optionalTime(e.WaitingSince),
-		WaitingExpectedAt: optionalTime(e.WaitingExpectedAt), Comments: e.Comments,
+		WaitingExpectedAt: optionalTime(e.WaitingExpectedAt), Comments: e.Comments, Tags: e.Tags,
 	}
 	if e.Cover != nil {
 		cover := s.mediaOf(userID, e.ID, 0, *e.Cover)
@@ -110,11 +111,26 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request, sess Session) {
 		s.fail(w, r, err)
 		return
 	}
+	tags, err := s.gtd.TagNames(ctx, userID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	props, err := s.gtd.PropertyValues(ctx, userID)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	resp := struct {
-		Lists    map[gtd.List]columnJSON `json:"lists"`
-		Projects []projectJSON           `json:"projects"`
-		Contexts []contextJSON           `json:"contexts"`
-	}{Lists: lists, Projects: make([]projectJSON, 0, len(projects)), Contexts: make([]contextJSON, 0, len(contexts))}
+		Lists      map[gtd.List]columnJSON `json:"lists"`
+		Projects   []projectJSON           `json:"projects"`
+		Contexts   []contextJSON           `json:"contexts"`
+		Tags       []string                `json:"tags"`       // every tag in use, for autocomplete
+		Properties map[string][]string     `json:"properties"` // every property key with its values
+	}{
+		Lists: lists, Projects: make([]projectJSON, 0, len(projects)), Contexts: make([]contextJSON, 0, len(contexts)),
+		Tags: tags, Properties: props,
+	}
 	for _, p := range projects {
 		resp.Projects = append(resp.Projects, projectJSON{ID: p.ID, Title: p.Title, NextActions: p.NextActions})
 	}
@@ -145,6 +161,16 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request, sess Session) {
 		s.fail(w, r, err)
 		return
 	}
+	tags, err := s.gtd.ItemTags(r.Context(), sess.User.ID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	props, err := s.gtd.ItemProperties(r.Context(), sess.User.ID, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	links := make([]mediaJSON, 0, len(media))
 	for n, m := range media {
 		links = append(links, s.mediaOf(sess.User.ID, id, n, m))
@@ -152,6 +178,6 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request, sess Session) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": it.ID, "list": it.List, "content": it.Content, "done": it.Done,
 		"forward_from": it.Forward.From, "forward_url": it.Forward.URL, "media": links,
-		"comments": commentsJSON(comments),
+		"comments": commentsJSON(comments), "tags": tags, "properties": propertiesJSON(props),
 	})
 }

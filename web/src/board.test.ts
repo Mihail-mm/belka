@@ -12,6 +12,7 @@ const card = (over: Partial<Card>): Card => ({
   waiting_since: null,
   waiting_expected_at: null,
   comments: 0,
+  tags: [],
   cover: null,
   ...over,
 });

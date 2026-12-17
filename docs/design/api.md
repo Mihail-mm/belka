@@ -52,8 +52,8 @@
 | POST | `/api/v1/auth/logout` | — | `204` |
 | GET | `/api/v1/config` | — (no sign-in) | `{ bot_username }` for the Login Widget |
 | GET | `/api/v1/me` | — | `{ locale, timezone }` |
-| GET | `/api/v1/board` | — | `{ lists: { inbox, next, waiting, calendar, someday, notes: { cards: Card[], more } }, projects, contexts }`, at most 300 cards a column |
-| GET | `/api/v1/items/{id}` | — | `{ id, list, content, done, forward_from, forward_url, media: Media[], comments: Comment[] }`, comments oldest first |
+| GET | `/api/v1/board` | — | `{ lists: { inbox, next, waiting, calendar, someday, notes: { cards: Card[], more } }, projects, contexts, tags, properties }`, at most 300 cards a column; `tags` are all the user's tags, `properties` each key used with its values (`{ key: [values] }`) |
+| GET | `/api/v1/items/{id}` | — | `{ id, list, content, done, forward_from, forward_url, media: Media[], comments: Comment[], tags: string[], properties: Property[] }`, comments oldest first |
 | POST | `/api/v1/items` | `{ content }` | `201 { id }` in the Inbox |
 | POST | `/api/v1/items/{id}/complete` | — | `204`; next, waiting and calendar items (others: move `done_now`) |
 | POST | `/api/v1/items/{id}/move` | `{ decision }`: `Decision` below plus `{"type":"inbox"}`; days as `expected_on` / `due_on` (`YYYY-MM-DD`), a calendar item's time as `due_time` (`HH:MM`, none = all day), all in the user's timezone | `204`; `409 not_open` / `read_only` / `context_not_found`, `422 invalid_decision` |
@@ -61,9 +61,12 @@
 | POST | `/api/v1/items/{id}/comments` | `{ body }` | `201 Comment`; `422 empty_content` |
 | PATCH | `/api/v1/comments/{id}` | `{ body }` | `200 Comment` with `edited_at` set |
 | DELETE | `/api/v1/comments/{id}` | — | `204` |
+| PUT | `/api/v1/items/{id}/tags` | `{ tags }` | `200 { tags }` as stored: lowercase, without `#`, sorted; `422 invalid_tag` unless letters, digits, `_`, `-` |
+| PUT | `/api/v1/items/{id}/properties` | `{ properties: Property[] }` | `200 { properties }` sorted by key; `422 invalid_property` for an empty or repeated key |
 | GET | `/api/v1/media/{user}/{item}/{n}?exp&sig[&thumb=1]` | — (signed link, 1 h) | the file from Telegram; `Range` passes through; `413 file_too_large` over the Bot API's 20 MB |
 
-`Card`: `{ id, content, context_name?, project_title?, due_at, due_all_day, read_only, waiting_for?, waiting_since, waiting_expected_at, comments, cover: Media | null }`; `comments` is how many the item has.
+`Card`: `{ id, content, context_name?, project_title?, due_at, due_all_day, read_only, waiting_for?, waiting_since, waiting_expected_at, comments, tags, cover: Media | null }`; `comments` is how many the item has; `tags` are its tags.
+`Property`: `{ key, value }`. Tags also come from the text: a `#word` in a message to the bot, a caption or a card added on the board tags the item.
 `Comment`: `{ id, body, created_at, edited_at | null }`.
 `Media`: `{ kind: "photo" | "video", url, thumb_url | null }` — signed links, because `<img>` and `<video>` cannot send the bearer token.
 
