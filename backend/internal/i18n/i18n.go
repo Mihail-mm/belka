@@ -195,7 +195,13 @@ const (
 	CmdInbox  Key = "cmd_inbox"
 	CmdCancel Key = "cmd_cancel"
 	CmdHelp   Key = "cmd_help"
+	CmdBoard  Key = "cmd_board"
 	Help      Key = "help"
+
+	// The web board.
+	OpenBoard Key = "open_board"
+	BoardText Key = "board_text"
+	BoardOff  Key = "board_off"
 
 	// Bot profile: the description is shown in an empty chat before Start, the short one on the profile page.
 	BotDescription      Key = "bot_description"
@@ -395,13 +401,17 @@ var catalog = map[Locale]map[Key]string{
 		CmdInbox:            "Разобрать входящие",
 		CmdCancel:           "Остановить разбор",
 		CmdHelp:             "Как пользоваться",
+		CmdBoard:            "Доска со всеми списками",
+		OpenBoard:           "📋 Открыть доску",
+		BoardText:           "Все списки на одной доске: карточки с фото и видео, комментарии, теги, перетаскивание между списками.",
+		BoardOff:            "Доска пока не подключена.",
 		BotDescription:      "Белка — личный помощник по методу GTD. Пишите или надиктовывайте всё, что приходит в голову, — я сохраню это во «Входящие». Потом помогу разобрать: следующие действия по контекстам, проекты, ожидание, календарь с напоминаниями и еженедельный обзор. Нажмите «Старт», чтобы начать.",
 		BotShortDescription: "Личный GTD-помощник: записывайте мысли текстом или голосом, разбирайте их по спискам и ничего не забывайте.",
 		Help: `Белка помогает выкинуть всё из головы и ничего не забыть.
 
 1. Записывайте. Текст, голосовое, фото, видео или пересланное сообщение сразу попадает во «Входящие» — без вопросов. Фото без подписи я попрошу подписать.
 2. Разбирайте. /inbox показывает записи по одной; на вопросы отвечайте кнопками. Каждая запись уходит в свой список: корзина, заметки, когда-нибудь, следующие действия (с контекстом), ожидание (кого ждём и к какому дню), календарь или проект.
-3. Делайте. /next — следующие действия по контекстам, /calendar, /waiting, /projects, /someday, /notes — остальные списки. ✓ отмечает сделанное.
+3. Делайте. /next — следующие действия по контекстам, /calendar, /waiting, /projects, /someday, /notes — остальные списки. ✓ отмечает сделанное. /board открывает все списки на одной доске.
 4. Оглядывайтесь. Вечером я напомню разобрать «Входящие», раз в неделю — провести обзор (/review). Время, язык и часовой пояс — в /settings, контексты — в /contexts.
 
 Если я задал вопрос, отвечайте на него через «Ответить» — иначе текст попадёт во «Входящие». /cancel прерывает разбор.`,
@@ -569,13 +579,17 @@ var catalog = map[Locale]map[Key]string{
 		CmdInbox:            "Sort the inbox",
 		CmdCancel:           "Stop sorting",
 		CmdHelp:             "How to use",
+		CmdBoard:            "The board with all lists",
+		OpenBoard:           "📋 Open the board",
+		BoardText:           "All your lists on one board: cards with photos and videos, comments, tags, drag and drop between lists.",
+		BoardOff:            "The board is not set up yet.",
 		BotDescription:      "Belka is a personal assistant for the GTD method. Type or dictate anything that comes to mind — I'll keep it in your Inbox. Then I'll help you sort it: next actions by context, projects, waiting for, a calendar with reminders and a weekly review. Press Start to begin.",
 		BotShortDescription: "Personal GTD assistant: capture thoughts by text or voice, sort them into lists and forget nothing.",
 		Help: `Belka helps you get everything out of your head and forget nothing.
 
 1. Capture. Text, voice, photos, videos and forwarded messages go straight to your Inbox — no questions asked. If a photo has no caption, I'll ask for one.
 2. Sort. /inbox shows the items one by one; answer the questions with buttons. Each item goes to its list: trash, notes, someday, next actions (with a context), waiting (for whom and by when), calendar or a project.
-3. Do. /next shows next actions by context; /calendar, /waiting, /projects, /someday and /notes are the other lists. ✓ marks things done.
+3. Do. /next shows next actions by context; /calendar, /waiting, /projects, /someday and /notes are the other lists. ✓ marks things done. /board opens all lists on one board.
 4. Look back. In the evening I remind you to sort the Inbox, once a week to do a review (/review). Times, language and timezone are in /settings, contexts in /contexts.
 
 When I ask a question, answer it with "Reply" — otherwise the text goes to your Inbox. /cancel stops sorting.`,

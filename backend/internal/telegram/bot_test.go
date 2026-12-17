@@ -49,3 +49,14 @@ func TestDispatchRecoversFromPanic(t *testing.T) {
 		t.Fatalf("log = %q, want the panic with the update ID", logs.String())
 	}
 }
+
+func TestInlineKeyboardOpensWebApp(t *testing.T) {
+	kb := inlineKeyboard([][]Button{{{Text: "board", WebApp: "https://belka.example/app/"}, {Text: "next", Data: "pg:n:1"}}})
+	board, next := kb.InlineKeyboard[0][0], kb.InlineKeyboard[0][1]
+	if board.WebApp == nil || board.WebApp.URL != "https://belka.example/app/" || board.CallbackData != "" {
+		t.Fatalf("board button = %+v", board)
+	}
+	if next.WebApp != nil || next.CallbackData != "pg:n:1" {
+		t.Fatalf("callback button = %+v", next)
+	}
+}
