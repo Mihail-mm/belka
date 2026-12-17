@@ -29,6 +29,8 @@ const (
 	stepTimezone       inputStep = "timezone"
 	stepDailyTime      inputStep = "daily_time"     // time of the daily inbox processing
 	stepWeeklyTime     inputStep = "weekly_time"    // time of the weekly review
+	stepMorningTime    inputStep = "morning_time"   // time of the morning agenda
+	stepEveningTime    inputStep = "evening_time"   // time of the evening agenda
 	stepReviewStep     inputStep = "review_step"    // next step of ProjectID, typed during the review
 	stepReviewContext  inputStep = "review_context" // its context, chosen with a button
 )

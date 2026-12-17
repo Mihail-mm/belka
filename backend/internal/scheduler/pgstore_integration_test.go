@@ -203,6 +203,35 @@ func pendingRitual(t *testing.T, pool *pgxpool.Pool, telegramID int64, kind stri
 
 // Both rituals due at once are both delivered: sending one schedules its own next
 // occurrence and leaves the other pending.
+// An agenda is delivered and, once sent, scheduled for the next day like the other rituals.
+func TestPGStoreAgendasAreRescheduledWhenSent(t *testing.T) {
+	pool := postgrestest.Open(t)
+	s := NewPGStore(pool)
+	telegramID, _ := calendarItem(t, pool, time.Now().Add(time.Hour))
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	if _, err := pool.Exec(t.Context(), `
+		UPDATE reminders r SET fire_at = now() - interval '1 minute'
+		FROM user_identities ui
+		WHERE ui.user_id = r.user_id AND ui.provider = 'telegram' AND ui.external_id = $1
+		  AND r.kind IN ('morning_agenda', 'evening_agenda')`, strconv.FormatInt(telegramID, 10),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	due := dueRituals(t, s, telegramID)
+	if len(due) != 2 || due[rituals.KindMorning].TelegramID != telegramID {
+		t.Fatalf("due rituals = %+v, want both agendas", due)
+	}
+	for kind, at := range map[string]rituals.Clock{rituals.KindMorning: {Hour: 8}, rituals.KindEvening: {Hour: 21}} {
+		if err := s.MarkSent(t.Context(), due[kind].ID); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := pendingRitual(t, pool, telegramID, kind), rituals.NextDaily(time.Now(), tbilisi, at); !got.Equal(want) {
+			t.Errorf("next %s = %v, want %v", kind, got.In(tbilisi), want.In(tbilisi))
+		}
+	}
+}
+
 func TestPGStoreRitualsAreRescheduledWhenSent(t *testing.T) {
 	pool := postgrestest.Open(t)
 	s := NewPGStore(pool)

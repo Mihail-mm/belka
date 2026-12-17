@@ -189,7 +189,10 @@ func TestChangeRituals(t *testing.T) {
 	s := NewService(pool, w)
 
 	got, err := s.Rituals(t.Context(), u.ID)
-	want := rituals.Schedule{DailyOn: true, DailyAt: rituals.Clock{Hour: 21}, WeeklyOn: true, WeeklyDay: time.Sunday, WeeklyAt: rituals.Clock{Hour: 18}}
+	want := rituals.Schedule{
+		DailyOn: true, DailyAt: rituals.Clock{Hour: 21}, WeeklyOn: true, WeeklyDay: time.Sunday, WeeklyAt: rituals.Clock{Hour: 18},
+		MorningOn: true, MorningAt: rituals.Clock{Hour: 8}, EveningOn: true, EveningAt: rituals.Clock{Hour: 21},
+	}
 	if err != nil || got != want {
 		t.Fatalf("Rituals = %+v, %v; want defaults %+v", got, err, want)
 	}
@@ -197,11 +200,13 @@ func TestChangeRituals(t *testing.T) {
 	got, err = s.ChangeRituals(t.Context(), u.ID, func(r *rituals.Schedule) {
 		r.DailyOn = false
 		r.WeeklyDay, r.WeeklyAt = time.Friday, rituals.Clock{Hour: 9, Minute: 30}
+		r.MorningAt, r.EveningOn = rituals.Clock{Hour: 7, Minute: 15}, false
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want.DailyOn, want.WeeklyDay, want.WeeklyAt = false, time.Friday, rituals.Clock{Hour: 9, Minute: 30}
+	want.MorningAt, want.EveningOn = rituals.Clock{Hour: 7, Minute: 15}, false
 	if got != want {
 		t.Fatalf("ChangeRituals = %+v, want %+v", got, want)
 	}
@@ -213,6 +218,12 @@ func TestChangeRituals(t *testing.T) {
 	}
 	if at, want := pendingRitual(t, pool, u.ID, rituals.KindWeekly), rituals.NextWeekly(time.Now(), tbilisi, time.Friday, rituals.Clock{Hour: 9, Minute: 30}); !at.Equal(want) {
 		t.Errorf("weekly review at %v, want %v", at.In(tbilisi), want.In(tbilisi))
+	}
+	if at, want := pendingRitual(t, pool, u.ID, rituals.KindMorning), rituals.NextDaily(time.Now(), tbilisi, rituals.Clock{Hour: 7, Minute: 15}); !at.Equal(want) {
+		t.Errorf("morning agenda at %v, want %v", at.In(tbilisi), want.In(tbilisi))
+	}
+	if _, ok := pendingRitualOK(t, pool, u.ID, rituals.KindEvening); ok {
+		t.Error("a disabled evening agenda is still scheduled")
 	}
 	if w.n != 1 {
 		t.Errorf("scheduler woken %d times, want 1", w.n)

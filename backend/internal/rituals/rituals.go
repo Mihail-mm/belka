@@ -1,5 +1,5 @@
-// Package rituals schedules the user's recurring nudges: the daily inbox processing
-// and the weekly review. Each enabled ritual has exactly one pending reminder; when it
+// Package rituals schedules the user's recurring nudges: the daily inbox processing,
+// the weekly review, and the morning and evening agendas. Each enabled ritual has exactly one pending reminder; when it
 // is sent, the next occurrence replaces it (docs/design/data-model.md §4).
 package rituals
 
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -17,9 +18,17 @@ import (
 
 // Reminder kinds of the rituals.
 const (
-	KindDaily  = "daily_review"
-	KindWeekly = "weekly_review"
+	KindDaily   = "daily_review"
+	KindWeekly  = "weekly_review"
+	KindMorning = "morning_agenda"
+	KindEvening = "evening_agenda"
 )
+
+// Kinds are all the rituals' reminder kinds.
+var Kinds = []string{KindDaily, KindWeekly, KindMorning, KindEvening}
+
+// IsRitual tells whether a reminder kind is a ritual's.
+func IsRitual(kind string) bool { return slices.Contains(Kinds, kind) }
 
 // Clock is a local time of day, minute precision.
 type Clock struct{ Hour, Minute int }
@@ -52,6 +61,10 @@ type Schedule struct {
 	WeeklyOn  bool
 	WeeklyDay time.Weekday
 	WeeklyAt  Clock
+	MorningOn bool
+	MorningAt Clock
+	EveningOn bool
+	EveningAt Clock
 }
 
 // NextDaily returns the first moment after now when the local clock in loc shows at.
@@ -78,24 +91,29 @@ func next(now time.Time, loc *time.Location, days, period int, at Clock) time.Ti
 // Load returns the user's schedule and locks it until the end of tx.
 func Load(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (Schedule, error) {
 	var (
-		s             Schedule
-		daily, weekly string
-		weeklyDay     int16
+		s                               Schedule
+		daily, weekly, morning, evening string
+		weeklyDay                       int16
 	)
 	err := tx.QueryRow(ctx, `
 		SELECT daily_review_enabled, to_char(daily_review_time, 'HH24:MI'),
-		       weekly_review_enabled, weekly_review_dow, to_char(weekly_review_time, 'HH24:MI')
+		       weekly_review_enabled, weekly_review_dow, to_char(weekly_review_time, 'HH24:MI'),
+		       morning_agenda_enabled, to_char(morning_agenda_time, 'HH24:MI'),
+		       evening_agenda_enabled, to_char(evening_agenda_time, 'HH24:MI')
 		FROM user_settings WHERE user_id = $1 FOR UPDATE`, userID,
-	).Scan(&s.DailyOn, &daily, &s.WeeklyOn, &weeklyDay, &weekly)
+	).Scan(&s.DailyOn, &daily, &s.WeeklyOn, &weeklyDay, &weekly, &s.MorningOn, &morning, &s.EveningOn, &evening)
 	if err != nil {
 		return Schedule{}, fmt.Errorf("load rituals: %w", err)
 	}
 	s.WeeklyDay = time.Weekday(weeklyDay)
-	if s.DailyAt, err = ParseClock(daily); err != nil {
-		return Schedule{}, fmt.Errorf("daily review time %q: %w", daily, err)
-	}
-	if s.WeeklyAt, err = ParseClock(weekly); err != nil {
-		return Schedule{}, fmt.Errorf("weekly review time %q: %w", weekly, err)
+	for _, c := range []struct {
+		name string
+		text string
+		to   *Clock
+	}{{"daily review", daily, &s.DailyAt}, {"weekly review", weekly, &s.WeeklyAt}, {"morning agenda", morning, &s.MorningAt}, {"evening agenda", evening, &s.EveningAt}} {
+		if *c.to, err = ParseClock(c.text); err != nil {
+			return Schedule{}, fmt.Errorf("%s time %q: %w", c.name, c.text, err)
+		}
 	}
 	return s, nil
 }
@@ -106,9 +124,12 @@ func Save(ctx context.Context, tx pgx.Tx, userID uuid.UUID, s Schedule) error {
 		UPDATE user_settings
 		SET daily_review_enabled = $2, daily_review_time = $3::time,
 		    weekly_review_enabled = $4, weekly_review_dow = $5, weekly_review_time = $6::time,
+		    morning_agenda_enabled = $7, morning_agenda_time = $8::time,
+		    evening_agenda_enabled = $9, evening_agenda_time = $10::time,
 		    updated_at = now()
 		WHERE user_id = $1`,
 		userID, s.DailyOn, s.DailyAt.String(), s.WeeklyOn, int16(s.WeeklyDay), s.WeeklyAt.String(),
+		s.MorningOn, s.MorningAt.String(), s.EveningOn, s.EveningAt.String(),
 	); err != nil {
 		return fmt.Errorf("save rituals: %w", err)
 	}
@@ -119,7 +140,7 @@ func Save(ctx context.Context, tx pgx.Tx, userID uuid.UUID, s Schedule) error {
 // after now, by their current schedule and timezone. The caller wakes the scheduler
 // after tx commits.
 func Reschedule(ctx context.Context, tx pgx.Tx, userID uuid.UUID, now time.Time) error {
-	for _, kind := range []string{KindDaily, KindWeekly} {
+	for _, kind := range Kinds {
 		if err := RescheduleKind(ctx, tx, userID, kind, now); err != nil {
 			return err
 		}
@@ -151,6 +172,10 @@ func RescheduleKind(ctx context.Context, tx pgx.Tx, userID uuid.UUID, kind strin
 		on, at = s.DailyOn, NextDaily(now, loc, s.DailyAt)
 	case KindWeekly:
 		on, at = s.WeeklyOn, NextWeekly(now, loc, s.WeeklyDay, s.WeeklyAt)
+	case KindMorning:
+		on, at = s.MorningOn, NextDaily(now, loc, s.MorningAt)
+	case KindEvening:
+		on, at = s.EveningOn, NextDaily(now, loc, s.EveningAt)
 	default:
 		return fmt.Errorf("not a ritual: %q", kind)
 	}

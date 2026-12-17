@@ -57,8 +57,10 @@ func wantDefaultRituals(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, sche
 	}
 	got := pendingRituals(t, pool, userID)
 	want := map[string]time.Time{
-		rituals.KindDaily:  rituals.NextDaily(scheduledAt, tbilisi, rituals.Clock{Hour: 21}),
-		rituals.KindWeekly: rituals.NextWeekly(scheduledAt, tbilisi, time.Sunday, rituals.Clock{Hour: 18}),
+		rituals.KindDaily:   rituals.NextDaily(scheduledAt, tbilisi, rituals.Clock{Hour: 21}),
+		rituals.KindWeekly:  rituals.NextWeekly(scheduledAt, tbilisi, time.Sunday, rituals.Clock{Hour: 18}),
+		rituals.KindMorning: rituals.NextDaily(scheduledAt, tbilisi, rituals.Clock{Hour: 8}),
+		rituals.KindEvening: rituals.NextDaily(scheduledAt, tbilisi, rituals.Clock{Hour: 21}),
 	}
 	if len(got) != len(want) {
 		t.Fatalf("pending rituals = %v, want %v", got, want)

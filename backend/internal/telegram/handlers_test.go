@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -56,6 +57,8 @@ type fakeSettings struct {
 var defaultRituals = rituals.Schedule{
 	DailyOn: true, DailyAt: rituals.Clock{Hour: 21},
 	WeeklyOn: true, WeeklyDay: time.Sunday, WeeklyAt: rituals.Clock{Hour: 18},
+	MorningOn: true, MorningAt: rituals.Clock{Hour: 8},
+	EveningOn: true, EveningAt: rituals.Clock{Hour: 21},
 }
 
 func (f *fakeSettings) Rituals(_ context.Context, userID uuid.UUID) (rituals.Schedule, error) {
@@ -154,6 +157,43 @@ func (f *fakeGTD) ListPage(_ context.Context, _ uuid.UUID, list gtd.List, page, 
 	}
 	entries, more := pageOf(entries, page, size)
 	return entries, more, nil
+}
+
+// FilteredPage supports only what agendas ask: due (or expected) in [From, To).
+func (f *fakeGTD) FilteredPage(ctx context.Context, userID uuid.UUID, list gtd.List, filter gtd.Filter, size int) ([]gtd.Entry, bool, error) {
+	if filter.TimeBy != gtd.ByDue {
+		return nil, false, fmt.Errorf("fake FilteredPage: time by %q", filter.TimeBy)
+	}
+	all, _, err := f.ListPage(ctx, userID, list, 0, len(f.items)+1)
+	if err != nil {
+		return nil, false, err
+	}
+	due := slices.DeleteFunc(all, func(e gtd.Entry) bool {
+		at := e.DueAt
+		if at.IsZero() {
+			at = e.WaitingExpectedAt
+		}
+		return at.IsZero() || (!filter.From.IsZero() && at.Before(filter.From)) || (!filter.To.IsZero() && !at.Before(filter.To))
+	})
+	slices.SortStableFunc(due, func(a, b gtd.Entry) int { return a.DueAt.Compare(b.DueAt) })
+	entries, more := pageOf(due, 0, size)
+	return entries, more, nil
+}
+
+// CompletedBetween returns every completed item, whenever it was completed.
+func (f *fakeGTD) CompletedBetween(context.Context, uuid.UUID, time.Time, time.Time) ([]string, error) {
+	var done []*fakeItem
+	for _, it := range f.items {
+		if it.Done {
+			done = append(done, it)
+		}
+	}
+	slices.SortFunc(done, func(a, b *fakeItem) int { return a.created - b.created })
+	contents := make([]string, 0, len(done))
+	for _, it := range done {
+		contents = append(contents, it.Content)
+	}
+	return contents, nil
 }
 
 func (f *fakeGTD) Complete(_ context.Context, _ uuid.UUID, id uuid.UUID) error {

@@ -24,6 +24,7 @@ type Entry struct {
 	DueAllDay    bool      // calendar
 	ReadOnly     bool      // calendar: an event of the user's main Google calendar
 	MeetingURL   string    // calendar: the video call of the Google event it was pulled from
+	Location     string    // calendar: the place of that event
 	Cover        *Media    // the item's first photo or video; nil without media
 	Comments     int       // how many comments the item has
 	Tags         []string
@@ -70,7 +71,7 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.id, i.content, coalesce(c.name, ''), coalesce(p.title, ''),
 		       i.due_at, i.due_all_day, i.google_calendar IS NOT DISTINCT FROM 'primary', coalesce(i.google_meeting_url, ''),
-		       m.kind, m.file_id, coalesce(m.thumb_file_id, ''),
+		       coalesce(i.google_location, ''), m.kind, m.file_id, coalesce(m.thumb_file_id, ''),
 		       (SELECT count(*) FROM item_comments WHERE item_id = i.id),
 		       coalesce((SELECT array_agg(tag ORDER BY tag) FROM item_tags WHERE item_id = i.id), '{}'),
 		       coalesce(i.waiting_for, ''), i.waiting_since, i.waiting_expected_at
@@ -98,7 +99,7 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 			coverThumb             string
 		)
 		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.ReadOnly, &e.MeetingURL,
-			&coverKind, &coverFile, &coverThumb, &e.Comments, &e.Tags, &e.WaitingFor, &waiting, &expected)
+			&e.Location, &coverKind, &coverFile, &coverThumb, &e.Comments, &e.Tags, &e.WaitingFor, &waiting, &expected)
 		if coverKind != nil {
 			e.Cover = &Media{Kind: *coverKind, FileID: *coverFile, ThumbFileID: coverThumb}
 		}
@@ -187,4 +188,20 @@ func (s *Service) ActiveProjects(ctx context.Context, userID uuid.UUID, page, si
 		return projects[:size], true, nil
 	}
 	return projects, false, nil
+}
+
+// CompletedBetween returns what the user completed in [from, to), in that order.
+func (s *Service) CompletedBetween(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT content FROM items
+		WHERE user_id = $1 AND completed_at >= $2 AND completed_at < $3
+		ORDER BY completed_at, id`, userID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("completed items: %w", err)
+	}
+	done, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("completed items: %w", err)
+	}
+	return done, nil
 }

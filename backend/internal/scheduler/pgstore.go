@@ -34,7 +34,7 @@ const deliverable = `
 	JOIN users u ON u.id = r.user_id
 	JOIN user_identities ui ON ui.user_id = r.user_id AND ui.provider = 'telegram'
 	LEFT JOIN items i ON i.id = r.item_id AND i.user_id = r.user_id
-	WHERE r.sent_at IS NULL AND r.kind IN ('item_due', 'waiting_followup', 'daily_review', 'weekly_review')
+	WHERE r.sent_at IS NULL AND r.kind IN ('item_due', 'waiting_followup', 'daily_review', 'weekly_review', 'morning_agenda', 'evening_agenda')
 	  AND u.bot_blocked_at IS NULL`
 
 // NextFireAt implements Store.
@@ -130,7 +130,7 @@ func (s *PGStore) MarkSent(ctx context.Context, id uuid.UUID) error {
 		if err != nil {
 			return fmt.Errorf("mark reminder sent: %w", err)
 		}
-		if kind == rituals.KindDaily || kind == rituals.KindWeekly {
+		if rituals.IsRitual(kind) {
 			return rituals.RescheduleKind(ctx, tx, userID, kind, time.Now())
 		}
 		return nil
