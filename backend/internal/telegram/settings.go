@@ -26,6 +26,7 @@ import (
 //	"set:dl"          daily inbox processing: "set:dl:<HH:MM>" sets the time (and turns it on),
 //	                  "set:dl:on", "set:dl:off"; "set:dlx" asks to type the time (reply)
 //	"set:wk"          weekly review: the same verbs as "dl", and "set:wd:<0-6>" sets the day (Sunday = 0)
+//	"set:mn", "set:ev" the morning and evening agendas: the same verbs as "dl"
 //	"set:gc"          Google Calendar: a link to connect it, or "set:gc:off:<connection ID>" to disconnect
 const settingsPrefix = "set:"
 
@@ -51,10 +52,10 @@ var weekOrder = []time.Weekday{
 	time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday, time.Saturday, time.Sunday,
 }
 
-// ritual is one of the two rituals in the settings: its verb in callback data,
+// ritual is one of the rituals in the settings: its verb in callback data,
 // how to read and change it in the schedule, and its texts.
 type ritual struct {
-	verb   string // "dl" or "wk"
+	verb   string // "dl", "wk", "mn" or "ev"
 	step   inputStep
 	title  i18n.Key
 	choose i18n.Key
@@ -73,17 +74,47 @@ var (
 		on: func(s *rituals.Schedule) *bool { return &s.WeeklyOn },
 		at: func(s *rituals.Schedule) *rituals.Clock { return &s.WeeklyAt },
 	}
+	morningRitual = ritual{
+		verb: "mn", step: stepMorningTime, title: i18n.SettingsMorning, choose: i18n.ChooseMorningTime,
+		on: func(s *rituals.Schedule) *bool { return &s.MorningOn },
+		at: func(s *rituals.Schedule) *rituals.Clock { return &s.MorningAt },
+	}
+	eveningRitual = ritual{
+		verb: "ev", step: stepEveningTime, title: i18n.SettingsEvening, choose: i18n.ChooseEveningTime,
+		on: func(s *rituals.Schedule) *bool { return &s.EveningOn },
+		at: func(s *rituals.Schedule) *rituals.Clock { return &s.EveningAt },
+	}
+	// settingsRituals are the rituals in the order of the settings, with their buttons.
+	settingsRituals = []struct {
+		ritual
+		button i18n.Key
+	}{
+		{dailyRitual, i18n.DailyButton},
+		{weeklyRitual, i18n.WeeklyButton},
+		{morningRitual, i18n.MorningButton},
+		{eveningRitual, i18n.EveningButton},
+	}
 )
+
+// ritualOf returns the ritual with the verb, or nil.
+func ritualOf(verb string) *ritual {
+	for _, r := range settingsRituals {
+		if r.verb == verb {
+			return &r.ritual
+		}
+	}
+	return nil
+}
 
 // describe is the ritual's line in the settings: "<title>: <when>".
 func (r ritual) describe(l i18n.Locale, s rituals.Schedule) string {
 	when := i18n.T(l, i18n.RitualOff)
 	switch {
 	case !*r.on(&s):
-	case r.verb == dailyRitual.verb:
-		when = fmt.Sprintf(i18n.T(l, i18n.DailyAt), s.DailyAt)
-	default:
+	case r.verb == weeklyRitual.verb:
 		when = i18n.Weekdays[l][s.WeeklyDay] + ", " + s.WeeklyAt.String()
+	default:
+		when = fmt.Sprintf(i18n.T(l, i18n.DailyAt), *r.at(&s))
 	}
 	return fmt.Sprintf(i18n.T(l, r.title), when)
 }
@@ -112,14 +143,14 @@ func (h *Handlers) settingsView(ctx context.Context, u identity.User, notice str
 	}
 	text := i18n.T(u.Locale, i18n.SettingsTitle) + "\n\n" +
 		fmt.Sprintf(i18n.T(u.Locale, i18n.SettingsLanguage), i18n.LanguageNames[u.Locale]) + "\n" +
-		fmt.Sprintf(i18n.T(u.Locale, i18n.SettingsTimezone), u.Timezone, h.now().In(loc).Format("15:04")) + "\n" +
-		dailyRitual.describe(u.Locale, sched) + "\n" +
-		weeklyRitual.describe(u.Locale, sched)
+		fmt.Sprintf(i18n.T(u.Locale, i18n.SettingsTimezone), u.Timezone, h.now().In(loc).Format("15:04"))
 	rows := [][]Button{
 		{{Text: i18n.T(u.Locale, i18n.LanguageButton), Data: settingsPrefix + "lang"}},
 		{{Text: i18n.T(u.Locale, i18n.TimezoneButton), Data: settingsPrefix + "tz"}},
-		{{Text: i18n.T(u.Locale, i18n.DailyButton), Data: settingsPrefix + dailyRitual.verb}},
-		{{Text: i18n.T(u.Locale, i18n.WeeklyButton), Data: settingsPrefix + weeklyRitual.verb}},
+	}
+	for _, r := range settingsRituals {
+		text += "\n" + r.describe(u.Locale, sched)
+		rows = append(rows, []Button{{Text: i18n.T(u.Locale, r.button), Data: settingsPrefix + r.verb}})
 	}
 	if h.google != nil {
 		_, connected, err := h.google.Connection(ctx, u.ID)
@@ -185,10 +216,8 @@ func (h *Handlers) changeSettings(ctx context.Context, u identity.User, data str
 			return Response{}, err
 		}
 		return send(promptFor(u, i18n.AskTimezone)), nil
-	case verb == dailyRitual.verb:
-		return h.changeRitual(ctx, u, dailyRitual, arg)
-	case verb == weeklyRitual.verb:
-		return h.changeRitual(ctx, u, weeklyRitual, arg)
+	case ritualOf(verb) != nil:
+		return h.changeRitual(ctx, u, *ritualOf(verb), arg)
 	case verb == "gc" && h.google != nil:
 		return h.changeGoogle(ctx, u, arg, back)
 	case verb == "wd":
@@ -199,11 +228,8 @@ func (h *Handlers) changeSettings(ctx context.Context, u identity.User, data str
 		return h.replaceRitualView(ctx, u, weeklyRitual, func(s *rituals.Schedule) {
 			s.WeeklyDay, s.WeeklyOn = time.Weekday(day), true
 		})
-	case verb == dailyRitual.verb+"x" || verb == weeklyRitual.verb+"x":
-		step := dailyRitual.step
-		if verb == weeklyRitual.verb+"x" {
-			step = weeklyRitual.step
-		}
+	case strings.HasSuffix(verb, "x") && ritualOf(strings.TrimSuffix(verb, "x")) != nil:
+		step := ritualOf(strings.TrimSuffix(verb, "x")).step
 		if err := h.dialogs.Save(ctx, u.ID, Dialog{Step: step}); err != nil {
 			return Response{}, err
 		}

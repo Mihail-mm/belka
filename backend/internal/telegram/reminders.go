@@ -87,7 +87,7 @@ func reminderMessage(r scheduler.Reminder, now time.Time) (Reply, error) {
 
 // Notify sends a reminder; it implements scheduler.Notifier.
 func (b *Bot) Notify(ctx context.Context, r scheduler.Reminder) error {
-	replies, err := notification(r, time.Now())
+	replies, err := b.render(ctx, r)
 	if err != nil {
 		return err
 	}
@@ -101,6 +101,15 @@ func (b *Bot) Notify(ctx context.Context, r scheduler.Reminder) error {
 		}
 	}
 	return nil
+}
+
+// render turns a reminder into messages; an agenda is read from the lists as they are now.
+func (b *Bot) render(ctx context.Context, r scheduler.Reminder) ([]Reply, error) {
+	if r.Kind == rituals.KindMorning || r.Kind == rituals.KindEvening {
+		reply, err := b.handlers.agenda(ctx, r.TelegramID, r.Kind)
+		return []Reply{reply}, err
+	}
+	return notification(r, time.Now())
 }
 
 // sendReminderPart sends one message of a reminder; a private chat's ID is the user's ID.

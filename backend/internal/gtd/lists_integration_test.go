@@ -139,6 +139,34 @@ func TestComplete(t *testing.T) {
 	}
 }
 
+func TestCompletedBetween(t *testing.T) {
+	pool := postgrestest.Open(t)
+	s := NewService(pool, &wakes{})
+	ctx := t.Context()
+	user := newUser(t, pool)
+	for _, content := range []string{"report", "invoice"} {
+		if err := s.Complete(ctx, user, clarified(t, s, user, content, Waiting{For: "Nino"})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clarified(t, s, user, "still open", Waiting{For: "Nino"})
+	if err := s.Complete(ctx, newUser(t, pool), clarified(t, s, user, "not mine", Waiting{For: "Nino"})); !errors.Is(err, ErrNotOpen) {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	done, err := s.CompletedBetween(ctx, user, now.Add(-time.Hour), now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(done, []string{"report", "invoice"}) {
+		t.Fatalf("done = %v", done)
+	}
+	if done, _ := s.CompletedBetween(ctx, user, now.Add(time.Hour), now.Add(2*time.Hour)); len(done) != 0 {
+		t.Fatalf("done later = %v, want none", done)
+	}
+}
+
 func TestActiveProjectsCountNextActions(t *testing.T) {
 	pool := postgrestest.Open(t)
 	s := NewService(pool, &wakes{})

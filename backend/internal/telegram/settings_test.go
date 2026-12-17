@@ -24,6 +24,31 @@ func TestSettingsView(t *testing.T) {
 	wantText(t, r, "Timezone: Asia/Tbilisi (now 15:00)")
 	wantText(t, r, "Inbox processing: every day at 21:00")
 	wantText(t, r, "Weekly review: Sunday, 18:00")
+	wantText(t, r, "Morning agenda: every day at 08:00")
+	wantText(t, r, "Evening agenda: every day at 21:00")
+}
+
+func TestChangeAgendaRituals(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+
+	screen := x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.MorningButton)).Replace
+	wantText(t, *screen, "Morning agenda: every day at 08:00")
+	screen = x.press(*screen, "07:00").Replace
+	if s := x.rituals(u.ID); s.MorningAt != (rituals.Clock{Hour: 7}) || s.EveningAt != (rituals.Clock{Hour: 21}) {
+		t.Fatalf("schedule = %+v, want only the morning agenda at 07:00", s)
+	}
+	x.press(*screen, i18n.T(i18n.EN, i18n.TurnOffButton))
+	if x.rituals(u.ID).MorningOn {
+		t.Fatal("the morning agenda was not turned off")
+	}
+
+	screen = x.press(last(x.settingsCmd()), i18n.T(i18n.EN, i18n.EveningButton)).Replace
+	x.press(*screen, i18n.T(i18n.EN, i18n.OtherTimeButton))
+	x.answer("22:30")
+	if s := x.rituals(u.ID); s.EveningAt != (rituals.Clock{Hour: 22, Minute: 30}) || !s.EveningOn {
+		t.Fatalf("schedule = %+v, want the evening agenda at 22:30", s)
+	}
 }
 
 func TestChangeLanguage(t *testing.T) {

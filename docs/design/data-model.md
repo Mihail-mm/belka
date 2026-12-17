@@ -53,6 +53,10 @@ erDiagram
         smallint weekly_review_dow "0=Sun..6=Sat"
         boolean weekly_review_enabled "default true"
         time weekly_review_time "local, default 18:00"
+        boolean morning_agenda_enabled "default true"
+        time morning_agenda_time "local, default 08:00"
+        boolean evening_agenda_enabled "default true"
+        time evening_agenda_time "local, default 21:00"
         timestamptz updated_at
     }
     contexts {
@@ -96,7 +100,7 @@ erDiagram
         uuid id PK
         uuid user_id FK
         uuid item_id FK "null for rituals"
-        text kind "item_due | waiting_followup | daily_review | weekly_review"
+        text kind "item_due | waiting_followup | daily_review | weekly_review | morning_agenda | evening_agenda"
         timestamptz fire_at
         timestamptz sent_at
         timestamptz created_at
@@ -155,6 +159,10 @@ CREATE TABLE user_settings (
     weekly_review_dow  smallint NOT NULL DEFAULT 0 CHECK (weekly_review_dow BETWEEN 0 AND 6),
     weekly_review_enabled boolean NOT NULL DEFAULT true,
     weekly_review_time time     NOT NULL DEFAULT '18:00',
+    morning_agenda_enabled boolean NOT NULL DEFAULT true,
+    morning_agenda_time    time    NOT NULL DEFAULT '08:00',
+    evening_agenda_enabled boolean NOT NULL DEFAULT true,
+    evening_agenda_time    time    NOT NULL DEFAULT '21:00',
     updated_at         timestamptz NOT NULL DEFAULT now()
 );
 
@@ -222,7 +230,8 @@ CREATE TABLE reminders (
     user_id    uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     item_id    uuid,
     kind       text NOT NULL
-               CHECK (kind IN ('item_due', 'waiting_followup', 'daily_review', 'weekly_review')),
+               CHECK (kind IN ('item_due', 'waiting_followup', 'daily_review', 'weekly_review',
+                               'morning_agenda', 'evening_agenda')),
     fire_at    timestamptz NOT NULL,
     sent_at    timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),

@@ -37,6 +37,8 @@ type GTD interface {
 	Contexts(ctx context.Context, userID uuid.UUID) ([]gtd.Context, error)
 	Clarify(ctx context.Context, userID, itemID uuid.UUID, d gtd.Decision) error
 	ListPage(ctx context.Context, userID uuid.UUID, list gtd.List, page, size int) ([]gtd.Entry, bool, error)
+	FilteredPage(ctx context.Context, userID uuid.UUID, list gtd.List, f gtd.Filter, size int) ([]gtd.Entry, bool, error)
+	CompletedBetween(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]string, error)
 	Complete(ctx context.Context, userID, itemID uuid.UUID) error
 	ActiveProjects(ctx context.Context, userID uuid.UUID, page, size int) ([]gtd.ProjectSummary, bool, error)
 	Context(ctx context.Context, userID, contextID uuid.UUID) (gtd.Context, error)

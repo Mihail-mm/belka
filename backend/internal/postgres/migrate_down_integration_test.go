@@ -249,3 +249,65 @@ func TestEventDetailsMigrationRollsBack(t *testing.T) {
 		t.Fatalf("migrate up after rollback: %v", err)
 	}
 }
+
+// 00015 gives existing users their first agendas (not those who blocked the bot) and
+// rolls back without them.
+func TestAgendaMigrationSchedulesExistingUsers(t *testing.T) {
+	pool, provider := freshSchema(t)
+	ctx := t.Context()
+	if _, err := provider.UpTo(ctx, 14); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, locale, timezone) VALUES
+			('00000000-0000-7000-8000-000000000001', 'en', 'Asia/Tbilisi'),
+			('00000000-0000-7000-8000-000000000002', 'en', 'America/New_York');
+		INSERT INTO user_settings (user_id) VALUES
+			('00000000-0000-7000-8000-000000000001'), ('00000000-0000-7000-8000-000000000002');
+		UPDATE users SET bot_blocked_at = now() WHERE id = '00000000-0000-7000-8000-000000000002';`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 15); err != nil {
+		t.Fatal(err)
+	}
+	migratedAt := time.Now()
+
+	rows, err := pool.Query(ctx, `SELECT user_id::text, kind, fire_at FROM reminders ORDER BY kind`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type ritual struct {
+		User, Kind string
+		At         time.Time
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ritual])
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	const user = "00000000-0000-7000-8000-000000000001"
+	want := []ritual{
+		{user, rituals.KindEvening, rituals.NextDaily(migratedAt, tbilisi, rituals.Clock{Hour: 21})},
+		{user, rituals.KindMorning, rituals.NextDaily(migratedAt, tbilisi, rituals.Clock{Hour: 8})},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("rituals = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i].User != want[i].User || got[i].Kind != want[i].Kind || !got[i].At.Equal(want[i].At) {
+			t.Errorf("ritual %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	if _, err := provider.DownTo(ctx, 14); err != nil {
+		t.Fatalf("roll back to 00014: %v", err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM reminders`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("reminders after rollback = %d, %v; want 0", left, err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate up after rollback: %v", err)
+	}
+}
