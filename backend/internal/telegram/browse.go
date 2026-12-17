@@ -226,6 +226,15 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 	if nav := navRow(v, page, more); nav != nil {
 		keyboard = append(keyboard, nav)
 	}
+	if v == viewCalendar {
+		sync, err := h.syncRow(ctx, u, page)
+		if err != nil {
+			return Reply{}, err
+		}
+		if sync != nil {
+			keyboard = append(keyboard, sync)
+		}
+	}
 	return Reply{Text: b.String(), Keyboard: h.withBoard(keyboard, u.Locale)}, nil
 }
 

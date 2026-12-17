@@ -52,6 +52,7 @@ export function App() {
   return (
     <EnvContext.Provider value={{ locale: me.locale, tz: me.timezone, t: strings(me.locale) }}>
       <BoardView
+        googleCalendar={me.google_calendar}
         onSignedOut={() => {
           session.clear();
           setState({ phase: "signIn" });

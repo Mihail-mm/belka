@@ -93,6 +93,15 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	var (
+		puller       *google.Puller
+		calendarSync web.CalendarSync // stays a nil interface when Google Calendar is off
+	)
+	if googleService != nil {
+		puller = google.NewPuller(googleStore, googleClient, tokenCipher, sched, tgBot, logger)
+		handlers.SetCalendarSync(puller)
+		calendarSync = puller
+	}
 
 	if cfg.WebURL != "" {
 		if err := tgBot.SetBoardButton(ctx, cfg.WebURL); err != nil {
@@ -101,7 +110,7 @@ func run(logger *slog.Logger) error {
 	}
 
 	opsHandler := ops.NewHandler()
-	api, err := web.NewServer(users, web.NewPGSessions(pool), gtdService, tgBot, cfg.TelegramToken, tgBot.Username(), logger)
+	api, err := web.NewServer(users, web.NewPGSessions(pool), gtdService, tgBot, calendarSync, cfg.TelegramToken, tgBot.Username(), logger)
 	if err != nil {
 		return err
 	}
@@ -154,7 +163,6 @@ func run(logger *slog.Logger) error {
 			defer close(pushDone)
 			pusher.Run(ctx)
 		}()
-		puller := google.NewPuller(googleStore, googleClient, tokenCipher, sched, tgBot, logger)
 		go func() {
 			defer close(pullDone)
 			puller.Run(ctx)

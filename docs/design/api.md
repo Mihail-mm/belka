@@ -51,7 +51,7 @@
 | POST | `/api/v1/auth/widget` | the Login Widget's user fields as they are | `{ token }` |
 | POST | `/api/v1/auth/logout` | — | `204` |
 | GET | `/api/v1/config` | — (no sign-in) | `{ bot_username }` for the Login Widget |
-| GET | `/api/v1/me` | — | `{ locale, timezone }` |
+| GET | `/api/v1/me` | — | `{ locale, timezone, google_calendar }`; `google_calendar`: the server syncs with Google Calendar |
 | GET | `/api/v1/board` | filter, all optional: `time_by=created\|due`, `from`, `to` (`YYYY-MM-DD` in the user's timezone, `to` inclusive; `due` is a calendar date or a waiting item's expected day, items without one are left out), `source=text,voice,media,google,forwarded`, `context=<id>,…`, `project=<id>,…`, `tag=a,b` (all of them), `prop=key:value` (repeated, all of them), `q` (in the text or a comment), `has=media,comments`; `422 invalid_filter` | `{ lists: { inbox, next, waiting, calendar, someday, notes: { cards: Card[], more } }, projects, contexts, tags, properties }`, at most 300 cards a column; `tags` are all the user's tags, `properties` each key used with its values (`{ key: [values] }`) |
 | GET | `/api/v1/items/{id}` | — | `{ id, list, content, done, forward_from, forward_url, meeting_url, location, description, media: Media[], comments: Comment[], tags: string[], properties: Property[] }`, comments oldest first; `meeting_url` (the video call), `location` and `description` (plain text) come from the Google event the item was pulled from, empty otherwise |
 | POST | `/api/v1/items` | `{ content }` | `201 { id }` in the Inbox |
@@ -63,6 +63,7 @@
 | DELETE | `/api/v1/comments/{id}` | — | `204` |
 | PUT | `/api/v1/items/{id}/tags` | `{ tags }` | `200 { tags }` as stored: lowercase, without `#`, sorted; `422 invalid_tag` unless letters, digits, `_`, `-` |
 | PUT | `/api/v1/items/{id}/properties` | `{ properties: Property[] }` | `200 { properties }` sorted by key; `422 invalid_property` for an empty or repeated key |
+| POST | `/api/v1/calendar/sync` | — | `204` after the user's Google calendars were read into Belka; `409 google_not_connected` without a working connection, `404 google_off` if the server has no Google Calendar |
 | GET | `/api/v1/media/{user}/{item}/{n}?exp&sig[&thumb=1]` | — (signed link, 1 h) | the file from Telegram; `Range` passes through; `413 file_too_large` over the Bot API's 20 MB |
 
 `Card`: `{ id, content, context_name?, project_title?, due_at, due_all_day, read_only, meeting_url?, waiting_for?, waiting_since, waiting_expected_at, comments, tags, cover: Media | null }`; `comments` is how many the item has; `tags` are its tags; `meeting_url` is the video call of the Google event the card was pulled from.

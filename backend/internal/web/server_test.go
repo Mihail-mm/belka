@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Mihail-mm/belka/backend/internal/google"
 	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/i18n"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
@@ -269,7 +270,7 @@ func newAPIHarness(t *testing.T) *apiHarness {
 	}
 	tg := &fakeTelegram{fileServer: files.URL, sent: map[int64][]gtd.Media{}}
 	users := fakeUsers{tgOwner: {ID: owner, Locale: i18n.EN, Timezone: "Asia/Tbilisi"}}
-	srv, err := NewServer(users, fakeSessions{}, g, tg, testToken, "belka_bot", slog.New(slog.DiscardHandler))
+	srv, err := NewServer(users, fakeSessions{}, g, tg, nil, testToken, "belka_bot", slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +351,7 @@ func TestSignIn(t *testing.T) {
 		t.Fatal("widget sign-in gave no token")
 	}
 
-	var me map[string]string
+	var me map[string]any
 	x.do("GET", "/api/v1/me", x.token, nil).decode(t, &me)
 	if me["locale"] != "en" || me["timezone"] != "Asia/Tbilisi" {
 		t.Fatalf("me = %v", me)
@@ -637,5 +638,44 @@ func TestBoardFilter(t *testing.T) {
 	}
 	for _, bad := range []string{"from=12/01/2026", "has=photos", "context=home", "prop=area"} {
 		x.do("GET", "/api/v1/board?"+bad, x.token, nil).wantProblem(t, http.StatusUnprocessableEntity, "invalid_filter")
+	}
+}
+
+// fakeSync pulls for its connected users.
+type fakeSync struct {
+	connected map[uuid.UUID]bool
+	pulled    []uuid.UUID
+}
+
+func (s *fakeSync) PullNow(_ context.Context, userID uuid.UUID) error {
+	if !s.connected[userID] {
+		return google.ErrNotConnected
+	}
+	s.pulled = append(s.pulled, userID)
+	return nil
+}
+
+func TestCalendarSync(t *testing.T) {
+	x := newAPIHarness(t)
+	var me struct {
+		GoogleCalendar bool `json:"google_calendar"`
+	}
+	x.do("GET", "/api/v1/me", x.token, nil).decode(t, &me)
+	if me.GoogleCalendar {
+		t.Fatal("me says Google Calendar is on without a sync")
+	}
+	x.do("POST", "/api/v1/calendar/sync", x.token, nil).wantProblem(t, http.StatusNotFound, "google_off")
+
+	sync := &fakeSync{connected: map[uuid.UUID]bool{}}
+	x.srv.calendar = sync
+	x.do("GET", "/api/v1/me", x.token, nil).decode(t, &me)
+	if !me.GoogleCalendar {
+		t.Fatal("me says Google Calendar is off")
+	}
+	x.do("POST", "/api/v1/calendar/sync", x.token, nil).wantProblem(t, http.StatusConflict, "google_not_connected")
+
+	sync.connected[x.owner] = true
+	if r := x.do("POST", "/api/v1/calendar/sync", x.token, nil); r.Code != http.StatusNoContent || len(sync.pulled) != 1 || sync.pulled[0] != x.owner {
+		t.Fatalf("sync = %d %s, pulled %v", r.Code, r.Body, sync.pulled)
 	}
 }

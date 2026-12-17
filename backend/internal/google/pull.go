@@ -53,6 +53,8 @@ type PullBatch struct {
 type PullStore interface {
 	// ClaimPull returns the account due earliest and moves its next pull pullInterval on.
 	ClaimPull(ctx context.Context) (PullJob, error)
+	// ClaimUserPull does the same for the user's account, due or not; ErrNotConnected if none.
+	ClaimUserPull(ctx context.Context, userID uuid.UUID) (PullJob, error)
 	// MissingEvents returns the event IDs of the batch calendar's open items in the
 	// window that the batch lacks: deleted in Google, or moved out of the window.
 	MissingEvents(ctx context.Context, b PullBatch) ([]string, error)
@@ -119,16 +121,35 @@ func (p *Puller) drain(ctx context.Context) {
 			}
 			return
 		}
-		if err := p.pull(ctx, job); err != nil && ctx.Err() == nil {
+		err = p.pull(ctx, job)
+		if err != nil && !errors.Is(err, ErrNotConnected) && ctx.Err() == nil {
 			p.logger.Error("google pull", "user_id", job.Owner.UserID, "err", err)
 		}
 	}
 }
 
+// PullNow reads the user's calendars at once, as the user asked to. It returns
+// ErrNotConnected if the user has no connection, or Google no longer accepts it.
+func (p *Puller) PullNow(ctx context.Context, userID uuid.UUID) error {
+	job, err := p.store.ClaimUserPull(ctx, userID)
+	if err != nil {
+		return err
+	}
+	return p.pull(ctx, job)
+}
+
+// pull reads the account's calendars into Belka. If Google no longer accepts the
+// connection, it is forgotten, the user is told so, and the error is ErrNotConnected.
 func (p *Puller) pull(ctx context.Context, j PullJob) error {
+	forget := func(revokeManually bool, cause error) error {
+		if err := p.lost.forget(ctx, j.Owner, j.AccountID, revokeManually, cause); err != nil {
+			return err
+		}
+		return ErrNotConnected
+	}
 	refreshToken, err := p.cipher.Open(j.SealedToken)
 	if err != nil {
-		return p.lost.forget(ctx, j.Owner, j.AccountID, true, err)
+		return forget(true, err)
 	}
 	loc, err := time.LoadLocation(j.Owner.Timezone)
 	if err != nil {
@@ -138,7 +159,7 @@ func (p *Puller) pull(ctx context.Context, j PullJob) error {
 	for _, calendar := range []string{calendarBelka, calendarPrimary} {
 		c, err := p.pullCalendar(ctx, j, refreshToken, calendar, loc)
 		if errors.Is(err, ErrAccessLost) {
-			return p.lost.forget(ctx, j.Owner, j.AccountID, false, err)
+			return forget(false, err)
 		}
 		if err != nil {
 			return fmt.Errorf("%s calendar: %w", calendar, err)

@@ -125,7 +125,9 @@ type Handlers struct {
 	voice    bool   // voice messages are transcribed
 	google   Google // nil: Google Calendar is off
 	boardURL string // the web board; empty: the board is off
-	now      func() time.Time
+	// calendarSync reads Google at the user's request; nil: no "⟳" button (see SetCalendarSync).
+	calendarSync CalendarSync
+	now          func() time.Time
 	// albumWait is how long media without a caption waits for the other messages of
 	// its album, one of which may carry the caption, before the caption is asked for.
 	albumWait time.Duration
@@ -346,6 +348,8 @@ func (h *Handlers) Callback(ctx context.Context, telegramID int64, data string) 
 		return h.complete(ctx, u, data)
 	case strings.HasPrefix(data, showMediaPrefix):
 		return h.showMedia(ctx, u, data)
+	case strings.HasPrefix(data, syncPrefix):
+		return h.syncCalendar(ctx, u, data)
 	case strings.HasPrefix(data, contextsPrefix):
 		return h.manageContext(ctx, u, data)
 	case strings.HasPrefix(data, settingsPrefix):

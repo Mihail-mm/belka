@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Mihail-mm/belka/backend/internal/google"
 	"github.com/Mihail-mm/belka/backend/internal/gtd"
 	"github.com/Mihail-mm/belka/backend/internal/identity"
 )
@@ -59,12 +60,19 @@ type Telegram interface {
 	SendMedia(ctx context.Context, telegramID int64, media []gtd.Media) error
 }
 
+// CalendarSync reads the user's Google calendars at once (google.Puller).
+type CalendarSync interface {
+	// PullNow returns google.ErrNotConnected if the user has no working connection.
+	PullNow(ctx context.Context, userID uuid.UUID) error
+}
+
 // Server is the board's HTTP API under /api/v1.
 type Server struct {
 	users       Users
 	sessions    Sessions
 	gtd         GTD
 	telegram    Telegram
+	calendar    CalendarSync // nil: Google Calendar is off
 	botToken    string
 	botUsername string
 	media       *mediaSigner
@@ -73,15 +81,15 @@ type Server struct {
 	now         func() time.Time
 }
 
-// NewServer returns a Server; botToken checks the Telegram sign-ins, botUsername is
-// shown by the Login Widget.
-func NewServer(users Users, sessions Sessions, g GTD, tg Telegram, botToken, botUsername string, logger *slog.Logger) (*Server, error) {
+// NewServer returns a Server; a nil calendar turns Google Calendar off, botToken checks
+// the Telegram sign-ins, botUsername is shown by the Login Widget.
+func NewServer(users Users, sessions Sessions, g GTD, tg Telegram, calendar CalendarSync, botToken, botUsername string, logger *slog.Logger) (*Server, error) {
 	signer, err := newMediaSigner()
 	if err != nil {
 		return nil, err
 	}
 	return &Server{
-		users: users, sessions: sessions, gtd: g, telegram: tg,
+		users: users, sessions: sessions, gtd: g, telegram: tg, calendar: calendar,
 		botToken: botToken, botUsername: botUsername,
 		media: signer, files: &http.Client{}, logger: logger, now: time.Now,
 	}, nil
@@ -110,6 +118,7 @@ func (s *Server) Routes(mux interface{ Handle(string, http.Handler) }) {
 	signedIn("DELETE /api/v1/comments/{id}", s.deleteComment)
 	signedIn("PUT /api/v1/items/{id}/tags", s.setTags)
 	signedIn("PUT /api/v1/items/{id}/properties", s.setProperties)
+	signedIn("POST /api/v1/calendar/sync", s.syncCalendar)
 }
 
 // withSession passes the request on with the session of its bearer token.
@@ -161,6 +170,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		problem(w, http.StatusConflict, "context_not_found", "The context was deleted.")
 	case errors.Is(err, gtd.ErrEmptyContent):
 		problem(w, http.StatusUnprocessableEntity, "empty_content", "The text is empty.")
+	case errors.Is(err, google.ErrNotConnected):
+		problem(w, http.StatusConflict, "google_not_connected", "Google Calendar is not connected. Connect it in the bot's /settings.")
 	default:
 		s.logger.Error("web api", "method", r.Method, "path", r.URL.Path, "err", err)
 		problem(w, http.StatusInternalServerError, "internal", "Something went wrong.")

@@ -15,6 +15,28 @@ import (
 
 // ClaimPull implements PullStore.
 func (s *PGStore) ClaimPull(ctx context.Context) (PullJob, error) {
+	j, err := s.claimPull(ctx, `(
+		SELECT user_id FROM google_accounts WHERE pull_at <= now()
+		ORDER BY pull_at LIMIT 1
+		FOR UPDATE SKIP LOCKED)`)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PullJob{}, ErrNoPullJob
+	}
+	return j, err
+}
+
+// ClaimUserPull implements PullStore.
+func (s *PGStore) ClaimUserPull(ctx context.Context, userID uuid.UUID) (PullJob, error) {
+	j, err := s.claimPull(ctx, `$2`, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PullJob{}, ErrNotConnected
+	}
+	return j, err
+}
+
+// claimPull moves the next pull of the account of the user picked by userSQL
+// pullInterval on and returns the account; pgx.ErrNoRows if there is none.
+func (s *PGStore) claimPull(ctx context.Context, userSQL string, args ...any) (PullJob, error) {
 	var (
 		j          PullJob
 		telegramID string
@@ -23,16 +45,13 @@ func (s *PGStore) ClaimPull(ctx context.Context) (PullJob, error) {
 	err := s.pool.QueryRow(ctx, `
 		UPDATE google_accounts a SET pull_at = now() + make_interval(secs => $1)
 		FROM users u, user_identities ui
-		WHERE a.user_id = (
-		        SELECT user_id FROM google_accounts WHERE pull_at <= now()
-		        ORDER BY pull_at LIMIT 1
-		        FOR UPDATE SKIP LOCKED)
+		WHERE a.user_id = `+userSQL+`
 		  AND u.id = a.user_id AND ui.user_id = a.user_id AND ui.provider = 'telegram'
 		RETURNING a.id, a.calendar_id, a.refresh_token, a.user_id, ui.external_id, u.locale, u.timezone`,
-		pullInterval.Seconds(),
+		append([]any{pullInterval.Seconds()}, args...)...,
 	).Scan(&j.AccountID, &j.CalendarID, &j.SealedToken, &j.Owner.UserID, &telegramID, &locale, &j.Owner.Timezone)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return PullJob{}, ErrNoPullJob
+		return PullJob{}, err
 	}
 	if err != nil {
 		return PullJob{}, fmt.Errorf("claim google pull: %w", err)
@@ -80,11 +99,13 @@ func (s *PGStore) ApplyPull(ctx context.Context, b PullBatch) (bool, error) {
 	var changed bool
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		changed = false
-		// The share lock orders the pull with DeleteAccount: after a disconnect it must
-		// not bring back what DeleteAccount reset or deleted.
+		// The lock orders the pull with DeleteAccount: after a disconnect it must not
+		// bring back what DeleteAccount reset or deleted. It also orders two pulls of the
+		// account (a manual one during the background one): the second sees the items
+		// the first made instead of making them again.
 		var connected int
 		err := tx.QueryRow(ctx,
-			`SELECT 1 FROM google_accounts WHERE user_id = $1 AND id = $2 FOR SHARE`, b.UserID, b.AccountID,
+			`SELECT 1 FROM google_accounts WHERE user_id = $1 AND id = $2 FOR NO KEY UPDATE`, b.UserID, b.AccountID,
 		).Scan(&connected)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
