@@ -80,11 +80,13 @@ type Google interface {
 	Disconnect(ctx context.Context, userID, accountID uuid.UUID) (revokeManually bool, err error)
 }
 
-// Button is an inline keyboard button: it sends Data back to the bot, or opens URL if set.
+// Button is an inline keyboard button: it sends Data back to the bot, opens URL in a
+// browser, or opens WebApp as a Mini App inside Telegram.
 type Button struct {
-	Text string
-	Data string
-	URL  string
+	Text   string
+	Data   string
+	URL    string
+	WebApp string
 }
 
 // Reply is one bot message.
@@ -122,6 +124,7 @@ type Handlers struct {
 	dialogs  Dialogs
 	voice    bool   // voice messages are transcribed
 	google   Google // nil: Google Calendar is off
+	boardURL string // the web board; empty: the board is off
 	now      func() time.Time
 	// albumWait is how long media without a caption waits for the other messages of
 	// its album, one of which may carry the caption, before the caption is asked for.
@@ -129,10 +132,10 @@ type Handlers struct {
 }
 
 // NewHandlers returns Handlers using the given services; voice tells whether voice messages
-// are transcribed, and a nil google turns Google Calendar off.
-func NewHandlers(id Identity, g GTD, s Settings, d Dialogs, voice bool, google Google) *Handlers {
+// are transcribed, a nil google turns Google Calendar off, and an empty boardURL the web board.
+func NewHandlers(id Identity, g GTD, s Settings, d Dialogs, voice bool, google Google, boardURL string) *Handlers {
 	return &Handlers{
-		identity: id, gtd: g, settings: s, dialogs: d, voice: voice, google: google, now: time.Now,
+		identity: id, gtd: g, settings: s, dialogs: d, voice: voice, google: google, boardURL: boardURL, now: time.Now,
 		albumWait: 1500 * time.Millisecond,
 	}
 }
@@ -158,7 +161,27 @@ func (h *Handlers) Start(ctx context.Context, telegramID int64) (Response, error
 	if !ok {
 		return send(languageChoice()), nil
 	}
-	return send(Reply{Text: i18n.T(u.Locale, i18n.Welcome)}), nil
+	return send(Reply{Text: i18n.T(u.Locale, i18n.Welcome), Keyboard: h.withBoard(nil, u.Locale)}), nil
+}
+
+// Board answers /board with the button that opens the web board.
+func (h *Handlers) Board(ctx context.Context, telegramID int64) (Response, error) {
+	u, ok, err := h.user(ctx, telegramID)
+	if err != nil || !ok {
+		return startFirst(err)
+	}
+	if h.boardURL == "" {
+		return send(Reply{Text: i18n.T(u.Locale, i18n.BoardOff)}), nil
+	}
+	return send(Reply{Text: i18n.T(u.Locale, i18n.BoardText), Keyboard: h.withBoard(nil, u.Locale)}), nil
+}
+
+// withBoard adds the row that opens the web board to keyboard, if the board is on.
+func (h *Handlers) withBoard(keyboard [][]Button, l i18n.Locale) [][]Button {
+	if h.boardURL == "" {
+		return keyboard
+	}
+	return append(keyboard, []Button{{Text: i18n.T(l, i18n.OpenBoard), WebApp: h.boardURL}})
 }
 
 // Help explains how to use the bot.
@@ -167,7 +190,7 @@ func (h *Handlers) Help(ctx context.Context, telegramID int64) (Response, error)
 	if err != nil || !ok {
 		return startFirst(err)
 	}
-	return send(Reply{Text: i18n.T(u.Locale, i18n.Help)}), nil
+	return send(Reply{Text: i18n.T(u.Locale, i18n.Help), Keyboard: h.withBoard(nil, u.Locale)}), nil
 }
 
 // Inbox starts clarifying from the oldest Inbox item, abandoning any unfinished dialog.
@@ -351,7 +374,7 @@ func (h *Handlers) chooseLanguage(ctx context.Context, telegramID int64, code st
 	if err != nil {
 		return Response{}, err
 	}
-	welcome := Reply{Text: i18n.T(u.Locale, i18n.Welcome)}
+	welcome := Reply{Text: i18n.T(u.Locale, i18n.Welcome), Keyboard: h.withBoard(nil, u.Locale)}
 	return Response{Replace: &welcome}, nil
 }
 

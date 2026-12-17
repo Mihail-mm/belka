@@ -222,7 +222,7 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 	if nav := navRow(v, page, more); nav != nil {
 		keyboard = append(keyboard, nav)
 	}
-	return Reply{Text: b.String(), Keyboard: keyboard}, nil
+	return Reply{Text: b.String(), Keyboard: h.withBoard(keyboard, u.Locale)}, nil
 }
 
 // buttonRows lays buttons out buttonsInRow per row.
@@ -324,7 +324,7 @@ func (h *Handlers) projectsPage(ctx context.Context, u identity.User, page int) 
 	if nav := navRow(viewProjects, page, more); nav != nil {
 		keyboard = append(keyboard, nav)
 	}
-	return Reply{Text: b.String(), Keyboard: keyboard}, nil
+	return Reply{Text: b.String(), Keyboard: h.withBoard(keyboard, u.Locale)}, nil
 }
 
 // navRow returns the ◀ / ▶ buttons, or nil if the list has a single page.

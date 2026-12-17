@@ -87,6 +87,7 @@ func run(logger *slog.Logger) error {
 		telegram.NewPGDialogs(pool),
 		voiceEnabled,
 		calendar,
+		cfg.WebURL,
 	)
 	tgBot, err := telegram.NewBot(ctx, cfg.TelegramToken, handlers, logger)
 	if err != nil {

@@ -173,6 +173,7 @@
 | `/projects` | Active projects; ⚠ marks projects without a next action |
 | `/waiting`, `/calendar` | Browse the list (calendar by date; ⚠ overdue: a calendar item past its due time, a waiting item past its expected day); buttons: ✓ done |
 | `/someday`, `/notes` | Browse the list |
+| `/board` | The button that opens the web board as a Mini App; the same button is under `/start`, `/help` and every list. Without `BELKA_WEB_URL` the board is off and `/board` says so |
 | `/review` | Guided weekly review: Inbox → calendar (overdue and the next 2 weeks) → waiting for → projects → someday/maybe, then the review is recorded |
 | `/contexts` | Add / rename / delete contexts |
 | `/settings` | Language, timezone, ritual times (daily inbox processing, weekly review: on/off, day, time) |

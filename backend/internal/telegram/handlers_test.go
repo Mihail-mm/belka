@@ -471,6 +471,8 @@ func (f *fakeDialogs) Clear(_ context.Context, u uuid.UUID) error {
 
 const tgUser int64 = 42
 
+const boardURL = "https://belka.example/app/"
+
 type harness struct {
 	t       *testing.T
 	h       *Handlers
@@ -488,7 +490,7 @@ func newHarness(t *testing.T) *harness {
 	g := newFakeGTD()
 	d := &fakeDialogs{m: map[uuid.UUID]Dialog{}}
 	st := &fakeSettings{ids: ids, schedule: map[uuid.UUID]rituals.Schedule{}}
-	h := NewHandlers(ids, g, st, d, true, nil)
+	h := NewHandlers(ids, g, st, d, true, nil, "") // TestBoardButton turns the board on
 	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
 	if err != nil {
 		t.Fatal(err)
@@ -1001,5 +1003,45 @@ func TestHelp(t *testing.T) {
 		if cmd.Command != "help" && !strings.Contains(r.Text, "/"+cmd.Command) {
 			t.Errorf("help does not mention /%s", cmd.Command)
 		}
+	}
+}
+
+// boardButton is the button that opens the web board, or nil.
+func boardButton(r Reply) *Button {
+	for _, row := range r.Keyboard {
+		for _, b := range row {
+			if b.WebApp != "" {
+				return &b
+			}
+		}
+	}
+	return nil
+}
+
+func TestBoardButton(t *testing.T) {
+	x := newHarness(t)
+	x.h.boardURL = boardURL
+	wantText(t, last(x.must(x.h.Board(t.Context(), tgUser))), i18n.StartFirst)
+
+	u := x.registered()
+	x.gtd.put(gtd.ListNext, "call mom", gtd.Entry{ContextName: "Calls"})
+	for name, r := range map[string]Reply{
+		"board":    last(x.must(x.h.Board(t.Context(), tgUser))),
+		"start":    last(x.must(x.h.Start(t.Context(), tgUser))),
+		"help":     last(x.must(x.h.Help(t.Context(), tgUser))),
+		"next":     last(x.must(x.h.Browse(t.Context(), tgUser, viewNext))),
+		"empty":    last(x.must(x.h.Browse(t.Context(), tgUser, viewSomeday))),
+		"projects": last(x.must(x.h.Browse(t.Context(), tgUser, viewProjects))),
+	} {
+		if b := boardButton(r); b == nil || b.WebApp != boardURL || b.Text != i18n.T(u.Locale, i18n.OpenBoard) {
+			t.Errorf("%s: board button = %+v", name, b)
+		}
+	}
+
+	x.h.boardURL = ""
+	r := last(x.must(x.h.Board(t.Context(), tgUser)))
+	wantText(t, r, i18n.T(u.Locale, i18n.BoardOff))
+	if b := boardButton(last(x.must(x.h.Browse(t.Context(), tgUser, viewNext)))); b != nil {
+		t.Errorf("board off: list has %+v", b)
 	}
 }

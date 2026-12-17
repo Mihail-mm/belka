@@ -96,6 +96,7 @@ func menu(l i18n.Locale) []models.BotCommand {
 		cmds = append(cmds, models.BotCommand{Command: strings.TrimPrefix(c.command, "/"), Description: i18n.T(l, viewTitles[c.view])})
 	}
 	return append(cmds,
+		models.BotCommand{Command: "board", Description: i18n.T(l, i18n.CmdBoard)},
 		models.BotCommand{Command: "review", Description: i18n.T(l, i18n.CmdReview)},
 		models.BotCommand{Command: "contexts", Description: i18n.T(l, i18n.ContextsTitle)},
 		models.BotCommand{Command: "settings", Description: i18n.T(l, i18n.SettingsTitle)},
@@ -171,6 +172,8 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 		resp, err = b.handlers.Review(ctx, userID)
 	case cmd == "/help":
 		resp, err = b.handlers.Help(ctx, userID)
+	case cmd == "/board":
+		resp, err = b.handlers.Board(ctx, userID)
 	case browse:
 		resp, err = b.handlers.Browse(ctx, userID, v)
 	case msg.Text != "":
@@ -404,7 +407,11 @@ func inlineKeyboard(rows [][]Button) *models.InlineKeyboardMarkup {
 	for _, row := range rows {
 		r := make([]models.InlineKeyboardButton, 0, len(row))
 		for _, btn := range row {
-			r = append(r, models.InlineKeyboardButton{Text: btn.Text, CallbackData: btn.Data, URL: btn.URL})
+			b := models.InlineKeyboardButton{Text: btn.Text, CallbackData: btn.Data, URL: btn.URL}
+			if btn.WebApp != "" {
+				b.WebApp = &models.WebAppInfo{URL: btn.WebApp}
+			}
+			r = append(r, b)
 		}
 		kb = append(kb, r)
 	}
