@@ -96,6 +96,7 @@ func menu(l i18n.Locale) []models.BotCommand {
 		cmds = append(cmds, models.BotCommand{Command: strings.TrimPrefix(c.command, "/"), Description: i18n.T(l, viewTitles[c.view])})
 	}
 	return append(cmds,
+		models.BotCommand{Command: "today", Description: i18n.T(l, i18n.CmdToday)},
 		models.BotCommand{Command: "board", Description: i18n.T(l, i18n.CmdBoard)},
 		models.BotCommand{Command: "review", Description: i18n.T(l, i18n.CmdReview)},
 		models.BotCommand{Command: "contexts", Description: i18n.T(l, i18n.ContextsTitle)},
@@ -174,6 +175,8 @@ func (b *Bot) onMessage(ctx context.Context, msg *models.Message) {
 		resp, err = b.handlers.Help(ctx, userID)
 	case cmd == "/board":
 		resp, err = b.handlers.Board(ctx, userID)
+	case cmd == "/today":
+		resp, err = b.handlers.Today(ctx, userID)
 	case browse:
 		resp, err = b.handlers.Browse(ctx, userID, v)
 	case msg.Text != "":
