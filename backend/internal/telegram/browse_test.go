@@ -196,3 +196,20 @@ func TestBrowseCalendarReadOnlyEvents(t *testing.T) {
 		t.Fatalf("buttons = %v, want only the Belka item's", labels)
 	}
 }
+
+// A Google event with a video call gets a "🎥 N" link to it.
+func TestBrowseCalendarCallLinks(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	x.gtd.put(gtd.ListCalendar, "standup", gtd.Entry{
+		DueAt: time.Date(2026, 12, 7, 10, 0, 0, 0, tbilisi), ReadOnly: true, MeetingURL: "https://zoom.us/j/1",
+	})
+
+	cal := last(x.browse(viewCalendar))
+
+	wantText(t, cal, "1. 07.12 10:00 — 🎥 standup")
+	if call := cal.Keyboard[0][0]; call.Text != "🎥 1" || call.URL != "https://zoom.us/j/1" {
+		t.Fatalf("keyboard = %v, want the call link first", cal.Keyboard)
+	}
+}

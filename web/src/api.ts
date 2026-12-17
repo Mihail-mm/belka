@@ -16,6 +16,7 @@ export interface Card {
   due_at: string | null;
   due_all_day: boolean;
   read_only: boolean;
+  meeting_url?: string; // the video call of the Google event the card was pulled from
   waiting_for?: string;
   waiting_since: string | null;
   waiting_expected_at: string | null;
@@ -50,6 +51,10 @@ export interface Item {
   done: boolean;
   forward_from: string;
   forward_url: string;
+  // What the Google event the item was pulled from says; empty for other items.
+  meeting_url: string;
+  location: string;
+  description: string;
   media: Media[];
   comments: Comment[];
   tags: string[];

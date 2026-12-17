@@ -70,7 +70,8 @@ func (s *PGStore) MissingEvents(ctx context.Context, b PullBatch) ([]string, err
 
 // ApplyPull implements PullStore:
 //   - an event without an item becomes an open calendar item with a reminder;
-//   - an item whose event changed takes its title and time, and its reminder moves;
+//   - an item whose event changed takes its title, time and details (call link, place,
+//     description); its reminder moves only if the title or time did;
 //   - an item whose event is gone goes to the trash («Belka») or is deleted (a copy of
 //     the main calendar, also once it is in the past).
 //
@@ -101,7 +102,7 @@ func (s *PGStore) ApplyPull(ctx context.Context, b PullBatch) (bool, error) {
 			case !ok:
 				err = insertPulled(ctx, tx, b, e)
 			case it.pullable && it.differs(e):
-				err = updatePulled(ctx, tx, b.UserID, it.id, e)
+				err = updatePulled(ctx, tx, b.UserID, it, e)
 			default:
 				continue
 			}
@@ -119,21 +120,30 @@ func (s *PGStore) ApplyPull(ctx context.Context, b PullBatch) (bool, error) {
 
 // knownItem is an item of a batch event as it is in Belka.
 type knownItem struct {
-	id       uuid.UUID
-	pullable bool
-	content  string
-	dueAt    time.Time
-	allDay   bool
+	id          uuid.UUID
+	pullable    bool
+	content     string
+	dueAt       time.Time
+	allDay      bool
+	meetingURL  string
+	location    string
+	description string
 }
 
 func (it knownItem) differs(e RemoteEvent) bool {
+	return it.moved(e) || it.meetingURL != e.MeetingURL || it.location != e.Location || it.description != e.Description
+}
+
+// moved reports whether the event's reminder is no longer the item's: its text or time changed.
+func (it knownItem) moved(e RemoteEvent) bool {
 	return it.content != e.Summary || !it.dueAt.Equal(e.Start) || it.allDay != e.AllDay
 }
 
 // lockKnownItems returns the items of the batch's events by event ID, in any list.
 func lockKnownItems(ctx context.Context, tx pgx.Tx, b PullBatch) (map[string]knownItem, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT google_event_id, id, (`+pullable+`), content, due_at, due_all_day
+		SELECT google_event_id, id, (`+pullable+`), content, due_at, due_all_day,
+		       coalesce(google_meeting_url, ''), coalesce(google_location, ''), coalesce(google_description, '')
 		FROM items
 		WHERE user_id = $1 AND google_calendar = $2 AND google_event_id = ANY($4)
 		FOR UPDATE`,
@@ -146,7 +156,9 @@ func lockKnownItems(ctx context.Context, tx pgx.Tx, b PullBatch) (map[string]kno
 		eventID string
 		it      knownItem
 	)
-	_, err = pgx.ForEachRow(rows, []any{&eventID, &it.id, &it.pullable, &it.content, &it.dueAt, &it.allDay}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{
+		&eventID, &it.id, &it.pullable, &it.content, &it.dueAt, &it.allDay, &it.meetingURL, &it.location, &it.description,
+	}, func() error {
 		known[eventID] = it
 		return nil
 	})
@@ -163,23 +175,30 @@ func insertPulled(ctx context.Context, tx pgx.Tx, b PullBatch, e RemoteEvent) er
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO items (id, user_id, list, content, source, due_at, due_all_day,
-		                   google_event_id, google_calendar, google_synced_at)
-		VALUES ($1, $2, 'calendar', $3, 'google', $4, $5, $6, $7, now())`,
-		id, b.UserID, e.Summary, e.Start, e.AllDay, e.ID, b.Calendar,
+		                   google_event_id, google_calendar, google_synced_at,
+		                   google_meeting_url, google_location, google_description)
+		VALUES ($1, $2, 'calendar', $3, 'google', $4, $5, $6, $7, now(), NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''))`,
+		id, b.UserID, e.Summary, e.Start, e.AllDay, e.ID, b.Calendar, e.MeetingURL, e.Location, e.Description,
 	); err != nil {
 		return fmt.Errorf("insert pulled item: %w", err)
 	}
 	return addDueReminder(ctx, tx, id)
 }
 
-func updatePulled(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, e RemoteEvent) error {
+func updatePulled(ctx context.Context, tx pgx.Tx, userID uuid.UUID, it knownItem, e RemoteEvent) error {
 	if _, err := tx.Exec(ctx, `
-		UPDATE items SET content = $3, due_at = $4, due_all_day = $5, google_synced_at = now(), updated_at = now()
+		UPDATE items SET content = $3, due_at = $4, due_all_day = $5,
+		       google_meeting_url = NULLIF($6, ''), google_location = NULLIF($7, ''), google_description = NULLIF($8, ''),
+		       google_synced_at = now(), updated_at = now()
 		WHERE id = $1 AND user_id = $2`,
-		itemID, userID, e.Summary, e.Start, e.AllDay,
+		it.id, userID, e.Summary, e.Start, e.AllDay, e.MeetingURL, e.Location, e.Description,
 	); err != nil {
 		return fmt.Errorf("update pulled item: %w", err)
 	}
+	if !it.moved(e) {
+		return nil
+	}
+	itemID := it.id
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM reminders WHERE item_id = $1 AND kind = 'item_due' AND sent_at IS NULL`, itemID,
 	); err != nil {

@@ -120,3 +120,24 @@ func TestReminderOfReadOnlyEventHasNoButton(t *testing.T) {
 		t.Fatalf("keyboard = %v, want none for a read-only event", msg.Keyboard)
 	}
 }
+
+func TestReminderShowsTheEventsPlaceAndCall(t *testing.T) {
+	msg, err := reminderMessage(scheduler.Reminder{
+		Kind: scheduler.KindItemDue, Locale: i18n.RU, Timezone: "Asia/Tbilisi", ItemContent: "standup",
+		DueAt:      time.Date(2026, 12, 25, 10, 30, 0, 0, time.UTC),
+		MeetingURL: "https://zoom.us/j/1", Location: "Room 4",
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, msg, "\n📍 Room 4")
+	if len(msg.Keyboard) != 2 {
+		t.Fatalf("keyboard = %v, want the call and the done button", msg.Keyboard)
+	}
+	if call := msg.Keyboard[0][0]; call.Text != "🎥 Подключиться" || call.URL != "https://zoom.us/j/1" {
+		t.Fatalf("call button = %+v", call)
+	}
+	if done := msg.Keyboard[1][0]; done.Data == "" {
+		t.Fatalf("done button = %+v", done)
+	}
+}

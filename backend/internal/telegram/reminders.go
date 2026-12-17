@@ -59,9 +59,10 @@ func dailyNudge(r scheduler.Reminder) Reply {
 	}
 }
 
-// reminderMessage renders a due calendar item with a done button. The button is the
-// calendar's "✓": pressing it completes the item and shows the calendar in its place.
-// A read-only Google event gets no button.
+// reminderMessage renders a due calendar item with the place and video call of its
+// Google event, if any, and a done button. The button is the calendar's "✓": pressing
+// it completes the item and shows the calendar in its place. A read-only Google event
+// gets no done button.
 func reminderMessage(r scheduler.Reminder, now time.Time) (Reply, error) {
 	loc, err := time.LoadLocation(r.Timezone)
 	if err != nil {
@@ -69,11 +70,17 @@ func reminderMessage(r scheduler.Reminder, now time.Time) (Reply, error) {
 	}
 	when := formatDate(r.DueAt, !r.DueAllDay, now, loc)
 	reply := Reply{Text: fmt.Sprintf(i18n.T(r.Locale, i18n.ReminderDue), when, shown(r.ItemContent))}
+	if r.Location != "" {
+		reply.Text += "\n📍 " + r.Location
+	}
+	if r.MeetingURL != "" {
+		reply.Keyboard = append(reply.Keyboard, []Button{{Text: i18n.T(r.Locale, i18n.JoinCall), URL: r.MeetingURL}})
+	}
 	if !r.ReadOnly {
-		reply.Keyboard = [][]Button{{{
+		reply.Keyboard = append(reply.Keyboard, []Button{{
 			Text: i18n.T(r.Locale, i18n.DoneButton),
 			Data: donePrefix + string(viewCalendar) + ":0:" + encodeID(r.ItemID),
-		}}}
+		}})
 	}
 	return reply, nil
 }

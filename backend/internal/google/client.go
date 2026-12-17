@@ -52,6 +52,10 @@ type RemoteEvent struct {
 	Summary string
 	Start   time.Time
 	AllDay  bool
+	// What else the event says; empty if it does not.
+	MeetingURL  string // the video call (see meetingURL)
+	Location    string
+	Description string // plain text
 }
 
 // Client talks to Google's OAuth and Calendar APIs.
@@ -270,6 +274,15 @@ type apiEvent struct {
 		Self           bool   `json:"self"`
 		ResponseStatus string `json:"responseStatus"`
 	} `json:"attendees"`
+	Location       string `json:"location"`
+	Description    string `json:"description"` // may be HTML
+	HangoutLink    string `json:"hangoutLink"`
+	ConferenceData struct {
+		EntryPoints []struct {
+			EntryPointType string `json:"entryPointType"`
+			URI            string `json:"uri"`
+		} `json:"entryPoints"`
+	} `json:"conferenceData"`
 }
 
 // remote converts e; ok is false for an event Belka does not show.
@@ -282,7 +295,10 @@ func (e apiEvent) remote(loc *time.Location) (RemoteEvent, bool, error) {
 			return RemoteEvent{}, false, nil
 		}
 	}
-	re := RemoteEvent{ID: e.ID, Summary: e.Summary}
+	re := RemoteEvent{
+		ID: e.ID, Summary: e.Summary,
+		MeetingURL: meetingURL(e), Location: strings.TrimSpace(e.Location), Description: plainText(e.Description),
+	}
 	var err error
 	if e.Start.Date != "" {
 		re.AllDay = true

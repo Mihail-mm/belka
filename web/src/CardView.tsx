@@ -44,6 +44,18 @@ export function CardView({ placed, onOpen, onComplete, overlay }: Props) {
       <Meta placed={placed} now={now} />
       <footer>
         {card.comments > 0 && <span title={t.comments}>💬 {card.comments}</span>}
+        {card.meeting_url && (
+          // Neither a drag nor the card dialog: the link opens the call.
+          <a
+            href={card.meeting_url}
+            target="_blank"
+            rel="noreferrer"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            🎥 {t.joinCall}
+          </a>
+        )}
         {card.read_only && <span className="muted">{t.readOnly}</span>}
         {!card.read_only && onComplete && (
           <button

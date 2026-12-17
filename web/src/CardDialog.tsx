@@ -105,6 +105,21 @@ function Properties({ placed: { card, list }, item }: { placed: Placed; item: It
       {card.waiting_expected_at && (
         <Property icon="◷" label={t.props.expected} warn={late} value={`${late ? "⚠ " : ""}${day(card.waiting_expected_at)}`} />
       )}
+      {item?.meeting_url && (
+        <Property
+          icon="🎥"
+          label={t.props.call}
+          value={
+            <a href={item.meeting_url} target="_blank" rel="noreferrer">
+              {t.joinCall}
+            </a>
+          }
+        />
+      )}
+      {item?.location && <Property icon="📍" label={t.props.location} value={item.location} />}
+      {item?.description && (
+        <Property icon="¶" label={t.props.description} value={<span className="description">{item.description}</span>} />
+      )}
       {card.read_only && <Property icon="↪" label={t.props.source} value={t.readOnly} />}
       {item?.forward_from && (
         <Property
