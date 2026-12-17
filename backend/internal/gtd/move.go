@@ -81,16 +81,3 @@ func resetToInbox(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, keep
 	}
 	return nil
 }
-
-// SetNotes replaces the notes of one of the user's items; ErrNotFound if there is none.
-func (s *Service) SetNotes(ctx context.Context, userID, itemID uuid.UUID, notes string) error {
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE items SET notes = $3, updated_at = now() WHERE id = $1 AND user_id = $2`, itemID, userID, notes)
-	if err != nil {
-		return fmt.Errorf("set notes: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
-}

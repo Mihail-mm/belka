@@ -121,7 +121,7 @@ export function BoardView({ onSignedOut }: { onSignedOut: () => void }) {
           placed={opened}
           onClose={() => {
             setOpened(null);
-            void reload(); // the notes may have changed
+            void reload(); // the comments may have changed
           }}
           onMove={(target) => {
             setOpened(null);

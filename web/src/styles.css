@@ -339,7 +339,7 @@ a {
 
 .dialog {
   position: relative;
-  width: min(560px, 100%);
+  width: min(640px, 100%);
   max-height: 90vh;
   overflow-y: auto;
   background: var(--panel);
@@ -353,7 +353,7 @@ a {
 
 .dialog .title {
   margin: 0 28px 0 0;
-  font-size: 17px;
+  font-size: 24px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -406,10 +406,111 @@ a {
   align-items: flex-start;
 }
 
-.forward {
+.dialog h3 {
+  margin: 4px 0 8px;
+  font-size: 15px;
+}
+
+.props {
   margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.prop {
+  display: grid;
+  grid-template-columns: minmax(110px, 35%) 1fr;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.prop dt {
+  display: flex;
+  gap: 10px;
   color: var(--muted);
+}
+
+.prop-icon {
+  width: 16px;
+  text-align: center;
+}
+
+.prop dd {
+  margin: 0;
   overflow-wrap: anywhere;
+}
+
+.prop dd.warn {
+  color: var(--warn);
+}
+
+.comments {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.comments h3,
+.comments > p {
+  margin: 4px 0 0;
+}
+
+.comment {
+  border-left: 2px solid var(--border);
+  padding: 2px 0 2px 12px;
+}
+
+.comment header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.comment-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+}
+
+.comment-actions button.link {
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+.comment-actions button.link:hover {
+  color: var(--text);
+}
+
+.comment-actions button.danger {
+  color: var(--warn);
+}
+
+.comment-body {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.composer textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.composer-buttons {
+  display: flex;
+  gap: 8px;
 }
 
 .move-to,

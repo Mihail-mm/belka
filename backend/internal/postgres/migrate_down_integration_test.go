@@ -155,3 +155,50 @@ func TestRollbackContextDeletionAfterContextWasDeleted(t *testing.T) {
 		t.Fatalf("migrate up after rollback: %v", err)
 	}
 }
+
+// 00012 turns each non-empty note into the item's first comment; rolling back joins
+// the comments into the note again.
+func TestCommentsMigrationKeepsNotes(t *testing.T) {
+	pool, provider := freshSchema(t)
+	ctx := t.Context()
+	if _, err := provider.UpTo(ctx, 11); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, locale) VALUES ('00000000-0000-7000-8000-000000000001', 'en');
+		INSERT INTO items (id, user_id, list, content, source, notes) VALUES
+			('00000000-0000-7000-8000-000000000002', '00000000-0000-7000-8000-000000000001',
+			 'inbox', 'trip', 'text', 'passport'),
+			('00000000-0000-7000-8000-000000000003', '00000000-0000-7000-8000-000000000001',
+			 'inbox', 'plain', 'text', '');`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.Query(ctx, `SELECT item_id::text, body FROM item_comments`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type comment struct{ Item, Body string }
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByPos[comment])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != (comment{"00000000-0000-7000-8000-000000000002", "passport"}) {
+		t.Fatalf("comments = %+v, want the one note", got)
+	}
+
+	if _, err := pool.Exec(ctx, `INSERT INTO item_comments (id, item_id, body, created_at)
+		VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000002', 'tickets', now() + interval '1 minute')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 11); err != nil {
+		t.Fatalf("roll back to 00011: %v", err)
+	}
+	var notes string
+	if err := pool.QueryRow(ctx, `SELECT notes FROM items WHERE id = '00000000-0000-7000-8000-000000000002'`).Scan(&notes); err != nil || notes != "passport\n\ntickets" {
+		t.Fatalf("notes after rollback = %q, %v", notes, err)
+	}
+}

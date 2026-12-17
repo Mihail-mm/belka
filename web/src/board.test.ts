@@ -11,7 +11,7 @@ const card = (over: Partial<Card>): Card => ({
   read_only: false,
   waiting_since: null,
   waiting_expected_at: null,
-  has_notes: false,
+  comments: 0,
   cover: null,
   ...over,
 });
