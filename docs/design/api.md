@@ -52,7 +52,7 @@
 | POST | `/api/v1/auth/logout` | — | `204` |
 | GET | `/api/v1/config` | — (no sign-in) | `{ bot_username }` for the Login Widget |
 | GET | `/api/v1/me` | — | `{ locale, timezone }` |
-| GET | `/api/v1/board` | — | `{ lists: { inbox, next, waiting, calendar, someday, notes: { cards: Card[], more } }, projects, contexts, tags, properties }`, at most 300 cards a column; `tags` are all the user's tags, `properties` each key used with its values (`{ key: [values] }`) |
+| GET | `/api/v1/board` | filter, all optional: `time_by=created\|due`, `from`, `to` (`YYYY-MM-DD` in the user's timezone, `to` inclusive; `due` is a calendar date or a waiting item's expected day, items without one are left out), `source=text,voice,media,google,forwarded`, `context=<id>,…`, `project=<id>,…`, `tag=a,b` (all of them), `prop=key:value` (repeated, all of them), `q` (in the text or a comment), `has=media,comments`; `422 invalid_filter` | `{ lists: { inbox, next, waiting, calendar, someday, notes: { cards: Card[], more } }, projects, contexts, tags, properties }`, at most 300 cards a column; `tags` are all the user's tags, `properties` each key used with its values (`{ key: [values] }`) |
 | GET | `/api/v1/items/{id}` | — | `{ id, list, content, done, forward_from, forward_url, media: Media[], comments: Comment[], tags: string[], properties: Property[] }`, comments oldest first |
 | POST | `/api/v1/items` | `{ content }` | `201 { id }` in the Inbox |
 | POST | `/api/v1/items/{id}/complete` | — | `204`; next, waiting and calendar items (others: move `done_now`) |

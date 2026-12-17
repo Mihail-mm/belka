@@ -45,22 +45,26 @@ var listOrder = map[List]string{
 // ListPage returns page (from 0) of the open items in list, size per page,
 // and whether more pages follow. Next actions are grouped by context, the calendar is by date.
 func (s *Service) ListPage(ctx context.Context, userID uuid.UUID, list List, page, size int) ([]Entry, bool, error) {
-	return s.entryPage(ctx, userID, list, nil, page, size)
+	return s.entryPage(ctx, userID, list, nil, Filter{}, page, size)
 }
 
 // CalendarUntil is ListPage of the calendar items due at or before until, overdue ones included.
 func (s *Service) CalendarUntil(ctx context.Context, userID uuid.UUID, until time.Time, page, size int) ([]Entry, bool, error) {
-	return s.entryPage(ctx, userID, ListCalendar, &until, page, size)
+	return s.entryPage(ctx, userID, ListCalendar, &until, Filter{}, page, size)
 }
 
-// entryPage is ListPage limited to items due at or before dueBy, if it is not nil.
-func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, dueBy *time.Time, page, size int) ([]Entry, bool, error) {
+// entryPage is ListPage limited to items due at or before dueBy, if it is not nil, that pass f.
+func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, dueBy *time.Time, f Filter, page, size int) ([]Entry, bool, error) {
 	order, ok := listOrder[list]
 	if !ok {
 		return nil, false, fmt.Errorf("list %q cannot be browsed", list)
 	}
 	if page < 0 || size <= 0 {
 		return nil, false, fmt.Errorf("bad page %d of size %d", page, size)
+	}
+	cond, filterArgs, err := filterSQL(f, 6)
+	if err != nil {
+		return nil, false, err
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.id, i.content, coalesce(c.name, ''), coalesce(p.title, ''),
@@ -77,9 +81,10 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 		    WHERE item_id = i.id ORDER BY message_id LIMIT 1) m ON true
 		WHERE i.user_id = $1 AND i.list = $2 AND i.completed_at IS NULL
 		  AND ($5::timestamptz IS NULL OR i.due_at <= $5)
+		  AND `+cond+`
 		ORDER BY `+order+`
 		LIMIT $3 OFFSET $4`,
-		userID, list, size+1, page*size, dueBy, // one extra row tells whether a next page exists
+		append([]any{userID, list, size + 1, page * size, dueBy}, filterArgs...)..., // one extra row tells whether a next page exists
 	)
 	if err != nil {
 		return nil, false, fmt.Errorf("list %s: %w", list, err)

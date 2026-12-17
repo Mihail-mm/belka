@@ -31,7 +31,7 @@ type Sessions interface {
 
 // GTD is what the board reads and changes (gtd.Service).
 type GTD interface {
-	ListPage(ctx context.Context, userID uuid.UUID, list gtd.List, page, size int) ([]gtd.Entry, bool, error)
+	FilteredPage(ctx context.Context, userID uuid.UUID, list gtd.List, f gtd.Filter, size int) ([]gtd.Entry, bool, error)
 	ActiveProjects(ctx context.Context, userID uuid.UUID, page, size int) ([]gtd.ProjectSummary, bool, error)
 	Contexts(ctx context.Context, userID uuid.UUID) ([]gtd.Context, error)
 	Item(ctx context.Context, userID, itemID uuid.UUID) (gtd.Item, error)
@@ -147,6 +147,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		problem(w, http.StatusNotFound, "not_found", "No such item.")
 	case errors.Is(err, gtd.ErrCommentNotFound):
 		problem(w, http.StatusNotFound, "not_found", "No such comment.")
+	case errors.Is(err, gtd.ErrBadFilter):
+		problem(w, http.StatusUnprocessableEntity, "invalid_filter", err.Error())
 	case errors.Is(err, gtd.ErrBadTag):
 		problem(w, http.StatusUnprocessableEntity, "invalid_tag", err.Error())
 	case errors.Is(err, gtd.ErrBadProperty):
