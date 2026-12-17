@@ -591,3 +591,99 @@ input.invalid {
   align-self: flex-start;
   padding: 6px 0;
 }
+
+.top button.active,
+.pick summary.active {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.filter-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.filter-period select,
+.filter-period input {
+  width: auto;
+  padding: 5px 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.filter-period button.link {
+  padding: 5px 4px;
+}
+
+.pick {
+  position: relative;
+}
+
+.pick summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--muted);
+}
+
+.pick summary::-webkit-details-marker {
+  display: none;
+}
+
+.pick-menu {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 200px;
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+}
+
+.pick-menu label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pick-menu label:hover {
+  background: var(--raised);
+}
+
+.pick-menu input {
+  width: auto;
+}
+
+.filter-search {
+  width: auto;
+  flex: 1;
+  min-width: 180px;
+  padding: 5px 10px;
+}

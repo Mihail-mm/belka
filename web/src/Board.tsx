@@ -12,6 +12,8 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, type Board, type Card, type Decision, type ListName } from "./api";
 import { CardDialog } from "./CardDialog";
 import { CardView } from "./CardView";
+import { FilterBar } from "./FilterBar";
+import { fromQuery, isFiltered, toQuery, type Filters } from "./filters";
 import { ColumnView, TrashZone } from "./Column";
 import { useEnv } from "./env";
 import { MoveDialog } from "./MoveDialog";
@@ -30,6 +32,8 @@ export function BoardView({ onSignedOut }: { onSignedOut: () => void }) {
   const [dragged, setDragged] = useState<Placed | null>(null);
   const [opened, setOpened] = useState<Placed | null>(null);
   const [asking, setAsking] = useState<{ placed: Placed; target: "next" | "waiting" | "calendar" | "projects" } | null>(null);
+  const [filters, setFilters] = useState<Filters>(() => fromQuery(window.location.search));
+  const [showFilters, setShowFilters] = useState(() => isFiltered(filters));
 
   // A click opens the card; a drag starts only after the pointer moves, and on a
   // touch screen after a long press, so the columns still scroll.
@@ -50,7 +54,15 @@ export function BoardView({ onSignedOut }: { onSignedOut: () => void }) {
     [onSignedOut, t],
   );
 
-  const reload = useCallback(() => api.board().then(setBoard, report), [report]);
+  const query = toQuery(filters);
+  const reload = useCallback(() => api.board(query).then(setBoard, report), [query, report]);
+
+  // The filters live in the address, so a filtered board survives a reload; the hash
+  // is kept, as Telegram passes the Mini App's launch data there.
+  useEffect(() => {
+    const { pathname, hash } = window.location;
+    window.history.replaceState(null, "", pathname + (query ? `?${query}` : "") + hash);
+  }, [query]);
 
   useEffect(() => {
     void reload();
@@ -97,10 +109,14 @@ export function BoardView({ onSignedOut }: { onSignedOut: () => void }) {
     <div className="board">
       <header className="top">
         <AddBar onAdd={(content) => run(() => api.add(content))} />
+        <button className={isFiltered(filters) ? "active" : undefined} onClick={() => setShowFilters((s) => !s)}>
+          {t.filters.title}
+        </button>
         <button className="link" onClick={() => api.signOut().finally(onSignedOut)}>
           {t.signOut}
         </button>
       </header>
+      {showFilters && board && <FilterBar filters={filters} board={board} onChange={setFilters} />}
       {error && (
         <div className="toast" onClick={() => setError("")}>
           {error}

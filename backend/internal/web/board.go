@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
@@ -85,12 +86,23 @@ func (s *Server) card(userID uuid.UUID, e gtd.Entry) cardJSON {
 	return c
 }
 
-// board returns every column with its cards, the projects and the contexts.
+// board returns every column with the cards that pass the filter in the query
+// (see parseFilter), the projects and the contexts.
 func (s *Server) board(w http.ResponseWriter, r *http.Request, sess Session) {
 	ctx, userID := r.Context(), sess.User.ID
+	loc, err := time.LoadLocation(sess.User.Timezone)
+	if err != nil {
+		s.fail(w, r, fmt.Errorf("load timezone %q: %w", sess.User.Timezone, err))
+		return
+	}
+	filter, err := parseFilter(r.URL.Query(), loc)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	lists := make(map[gtd.List]columnJSON, len(boardLists))
 	for _, list := range boardLists {
-		entries, more, err := s.gtd.ListPage(ctx, userID, list, 0, columnSize)
+		entries, more, err := s.gtd.FilteredPage(ctx, userID, list, filter, columnSize)
 		if err != nil {
 			s.fail(w, r, err)
 			return

@@ -8,6 +8,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,6 +62,7 @@ type fakeGTD struct {
 	media    map[uuid.UUID][]gtd.Media
 	moves    map[uuid.UUID]gtd.Decision
 	comments map[uuid.UUID][]gtd.Comment // by item
+	filter   gtd.Filter                  // the last one the board asked for
 	tags     map[uuid.UUID][]string
 	props    map[uuid.UUID][]gtd.Property
 	captured []string
@@ -71,7 +75,8 @@ func (f *fakeGTD) mine(userID, itemID uuid.UUID) error {
 	return nil
 }
 
-func (f *fakeGTD) ListPage(_ context.Context, _ uuid.UUID, list gtd.List, _, _ int) ([]gtd.Entry, bool, error) {
+func (f *fakeGTD) FilteredPage(_ context.Context, _ uuid.UUID, list gtd.List, filter gtd.Filter, _ int) ([]gtd.Entry, bool, error) {
+	f.filter = filter
 	return f.lists[list], false, nil
 }
 
@@ -579,5 +584,40 @@ func TestTagsAndProperties(t *testing.T) {
 	x.do("GET", path, x.token, nil).decode(t, &item)
 	if len(item.Tags) != 2 || len(item.Properties) != 1 {
 		t.Fatalf("item = %+v", item)
+	}
+}
+
+func TestBoardFilter(t *testing.T) {
+	x := newAPIHarness(t)
+	home := uuid.New()
+	query := url.Values{
+		"time_by": {"due"}, "from": {"2026-12-01"}, "to": {"2026-12-31"},
+		"source": {"media,forwarded"}, "context": {home.String()}, "tag": {"work,trip"},
+		"prop": {"area:Work", "link:https://x"}, "q": {"milk"}, "has": {"media,comments"},
+	}
+	if r := x.do("GET", "/api/v1/board?"+query.Encode(), x.token, nil); r.Code != http.StatusOK {
+		t.Fatalf("board = %d %s", r.Code, r.Body)
+	}
+	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
+	f := x.gtd.filter
+	if f.TimeBy != gtd.ByDue || !f.From.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, tbilisi)) || !f.To.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, tbilisi)) {
+		t.Errorf("period = %s %v..%v, want the user's local days, to inclusive", f.TimeBy, f.From, f.To)
+	}
+	if !slices.Equal(f.Sources, []string{"media", "forwarded"}) || !slices.Equal(f.ContextIDs, []uuid.UUID{home}) || !slices.Equal(f.Tags, []string{"work", "trip"}) {
+		t.Errorf("lists = %v %v %v", f.Sources, f.ContextIDs, f.Tags)
+	}
+	if !slices.Equal(f.Properties, []gtd.Property{{Key: "area", Value: "Work"}, {Key: "link", Value: "https://x"}}) {
+		t.Errorf("properties = %v", f.Properties)
+	}
+	if f.Query != "milk" || !f.HasMedia || !f.HasComments {
+		t.Errorf("filter = %+v", f)
+	}
+
+	x.do("GET", "/api/v1/board", x.token, nil)
+	if !reflect.DeepEqual(x.gtd.filter, gtd.Filter{}) {
+		t.Errorf("no query: filter = %+v, want none", x.gtd.filter)
+	}
+	for _, bad := range []string{"from=12/01/2026", "has=photos", "context=home", "prop=area"} {
+		x.do("GET", "/api/v1/board?"+bad, x.token, nil).wantProblem(t, http.StatusUnprocessableEntity, "invalid_filter")
 	}
 }
