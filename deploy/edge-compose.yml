@@ -11,7 +11,9 @@ services:
       BELKA_DOMAIN: ${BELKA_DOMAIN:?set BELKA_DOMAIN in /etc/belka/runtime.env}
       BELKA_STAGING_DOMAIN: ${BELKA_STAGING_DOMAIN:?set BELKA_STAGING_DOMAIN in /etc/belka/runtime.env}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # A directory, not the file: install replaces the file, and a file mount would keep
+      # showing the container the old one.
+      - ./caddy:/etc/caddy:ro
       - ./site:/srv:ro
       - caddy-data:/data
       - caddy-config:/config
