@@ -32,6 +32,15 @@ export function CardView({ placed, onOpen, onComplete, overlay }: Props) {
       {cover && <img className="cover" src={cover} alt="" loading="lazy" />}
       {card.cover && !cover && <div className="cover-placeholder">🎬</div>}
       <div className="content">{card.content || "…"}</div>
+      {card.tags.length > 0 && (
+        <div className="tags">
+          {card.tags.map((tag) => (
+            <span className="tag" key={tag}>
+              #{tag}
+            </span>
+          ))}
+        </div>
+      )}
       <Meta placed={placed} now={now} />
       <footer>
         {card.comments > 0 && <span title={t.comments}>💬 {card.comments}</span>}

@@ -20,6 +20,7 @@ export interface Card {
   waiting_since: string | null;
   waiting_expected_at: string | null;
   comments: number;
+  tags: string[];
   cover: Media | null;
 }
 
@@ -38,6 +39,8 @@ export interface Board {
   lists: Record<ListName, { cards: Card[]; more: boolean }>;
   projects: Project[];
   contexts: Context[];
+  tags: string[]; // every tag the user has used
+  properties: Record<string, string[]>; // every property key with its values
 }
 
 export interface Item {
@@ -49,6 +52,13 @@ export interface Item {
   forward_url: string;
   media: Media[];
   comments: Comment[];
+  tags: string[];
+  properties: Property[];
+}
+
+export interface Property {
+  key: string;
+  value: string;
 }
 
 export interface Comment {
@@ -122,4 +132,7 @@ export const api = {
   addComment: (itemId: string, body: string) => call<Comment>("POST", `/items/${itemId}/comments`, { body }),
   editComment: (id: string, body: string) => call<Comment>("PATCH", `/comments/${id}`, { body }),
   deleteComment: (id: string) => call<void>("DELETE", `/comments/${id}`),
+  setTags: (id: string, tags: string[]) => call<{ tags: string[] }>("PUT", `/items/${id}/tags`, { tags }),
+  setProperties: (id: string, properties: Property[]) =>
+    call<{ properties: Property[] }>("PUT", `/items/${id}/properties`, { properties }),
 };

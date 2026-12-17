@@ -41,6 +41,12 @@ type GTD interface {
 	AddComment(ctx context.Context, userID, itemID uuid.UUID, body string) (gtd.Comment, error)
 	EditComment(ctx context.Context, userID, commentID uuid.UUID, body string) (gtd.Comment, error)
 	DeleteComment(ctx context.Context, userID, commentID uuid.UUID) error
+	ItemTags(ctx context.Context, userID, itemID uuid.UUID) ([]string, error)
+	SetTags(ctx context.Context, userID, itemID uuid.UUID, tags []string) ([]string, error)
+	ItemProperties(ctx context.Context, userID, itemID uuid.UUID) ([]gtd.Property, error)
+	SetProperties(ctx context.Context, userID, itemID uuid.UUID, props []gtd.Property) ([]gtd.Property, error)
+	TagNames(ctx context.Context, userID uuid.UUID) ([]string, error)
+	PropertyValues(ctx context.Context, userID uuid.UUID) (map[string][]string, error)
 	Complete(ctx context.Context, userID, itemID uuid.UUID) error
 	Move(ctx context.Context, userID, itemID uuid.UUID, d gtd.Decision) error
 }
@@ -102,6 +108,8 @@ func (s *Server) Routes(mux interface{ Handle(string, http.Handler) }) {
 	signedIn("POST /api/v1/items/{id}/comments", s.addComment)
 	signedIn("PATCH /api/v1/comments/{id}", s.editComment)
 	signedIn("DELETE /api/v1/comments/{id}", s.deleteComment)
+	signedIn("PUT /api/v1/items/{id}/tags", s.setTags)
+	signedIn("PUT /api/v1/items/{id}/properties", s.setProperties)
 }
 
 // withSession passes the request on with the session of its bearer token.
@@ -139,6 +147,10 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		problem(w, http.StatusNotFound, "not_found", "No such item.")
 	case errors.Is(err, gtd.ErrCommentNotFound):
 		problem(w, http.StatusNotFound, "not_found", "No such comment.")
+	case errors.Is(err, gtd.ErrBadTag):
+		problem(w, http.StatusUnprocessableEntity, "invalid_tag", err.Error())
+	case errors.Is(err, gtd.ErrBadProperty):
+		problem(w, http.StatusUnprocessableEntity, "invalid_property", err.Error())
 	case errors.Is(err, gtd.ErrNotOpen):
 		problem(w, http.StatusConflict, "not_open", "The item is already done or deleted.")
 	case errors.Is(err, gtd.ErrReadOnly):

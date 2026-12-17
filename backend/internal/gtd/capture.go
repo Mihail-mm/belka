@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -38,11 +39,17 @@ func (s *Service) CaptureText(ctx context.Context, userID uuid.UUID, content str
 	if err != nil {
 		return uuid.Nil, err
 	}
-	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO items (id, user_id, list, content, source) VALUES ($1, $2, 'inbox', $3, 'text')`,
-		id, userID, content,
-	); err != nil {
-		return uuid.Nil, fmt.Errorf("insert item: %w", err)
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO items (id, user_id, list, content, source) VALUES ($1, $2, 'inbox', $3, 'text')`,
+			id, userID, content,
+		); err != nil {
+			return fmt.Errorf("insert item: %w", err)
+		}
+		return tagFromText(ctx, tx, id, content)
+	})
+	if err != nil {
+		return uuid.Nil, err
 	}
 	return id, nil
 }

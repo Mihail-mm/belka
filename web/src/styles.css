@@ -520,3 +520,74 @@ a {
   gap: 6px;
   align-items: center;
 }
+
+.tags,
+.tags-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tag button.link {
+  padding: 0 0 0 4px;
+  font-size: 12px;
+}
+
+.tags-editor input,
+.prop-edit input {
+  width: auto;
+  flex: 1;
+  min-width: 80px;
+  padding: 2px 4px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.tags-editor input:focus,
+.prop-edit input:focus {
+  border-color: var(--accent);
+}
+
+input.invalid {
+  border-color: var(--warn);
+}
+
+.prop-edit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.prop-edit button.link {
+  padding: 0 4px;
+}
+
+.add-property {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 0;
+}
+
+.add-property input {
+  width: auto;
+  flex: 1;
+  min-width: 120px;
+}
+
+.add-property-button {
+  align-self: flex-start;
+  padding: 6px 0;
+}

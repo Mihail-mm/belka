@@ -1,20 +1,23 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type Item, type Media } from "./api";
+import { api, type Item, type Media, type Property as CardProperty } from "./api";
 import type { Placed } from "./Board";
 import { dayPassed, formatDay, formatDue, isOverdue } from "./dates";
 import { useEnv } from "./env";
+import { CustomProperties, TagsEditor } from "./CardLabels";
 import { Comments } from "./Comments";
 import { columns, type Column } from "./moves";
 
 interface Props {
   placed: Placed;
+  tagOptions: string[];
+  propertyOptions: Record<string, string[]>;
   onClose: () => void;
   onMove: (target: Column) => void;
   onComplete: () => void;
   onError: (err: unknown) => void;
 }
 
-export function CardDialog({ placed, onClose, onMove, onComplete, onError }: Props) {
+export function CardDialog({ placed, tagOptions, propertyOptions, onClose, onMove, onComplete, onError }: Props) {
   const { t } = useEnv();
   const [item, setItem] = useState<Item | null>(null);
   const [sent, setSent] = useState(false);
@@ -22,6 +25,13 @@ export function CardDialog({ placed, onClose, onMove, onComplete, onError }: Pro
   useEffect(() => {
     api.item(placed.card.id).then(setItem, onError);
   }, [placed.card.id, onError]);
+
+  const setTags = (tags: string[]) =>
+    api.setTags(placed.card.id, tags).then((r) => setItem((it) => it && { ...it, tags: r.tags }), onError);
+  const setProperties = (properties: CardProperty[]) =>
+    api
+      .setProperties(placed.card.id, properties)
+      .then((r) => setItem((it) => it && { ...it, properties: r.properties }), onError);
 
   const openInTelegram = () => api.sendMedia(placed.card.id).then(() => setSent(true), onError);
 
@@ -35,6 +45,14 @@ export function CardDialog({ placed, onClose, onMove, onComplete, onError }: Pro
         <section>
           <h3>{t.props.title}</h3>
           <Properties placed={placed} item={item} />
+          {item && (
+            <>
+              <dl className="props">
+                <Property icon="#" label={t.props.tags} value={<TagsEditor tags={item.tags} options={tagOptions} onChange={setTags} />} />
+              </dl>
+              <CustomProperties properties={item.properties} options={propertyOptions} onChange={setProperties} />
+            </>
+          )}
         </section>
         {item && item.media.length > 0 && (
           <div className="gallery">

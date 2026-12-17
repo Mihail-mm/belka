@@ -2,6 +2,7 @@ package gtd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -72,6 +73,9 @@ func (s *Service) CaptureMessage(ctx context.Context, userID uuid.UUID, m Messag
 		).Scan(&id, &created); err != nil {
 			return fmt.Errorf("insert item: %w", err)
 		}
+		if err := tagFromText(ctx, tx, id, content); err != nil {
+			return err
+		}
 		if m.Media == nil {
 			return nil
 		}
@@ -105,13 +109,23 @@ func (s *Service) Caption(ctx context.Context, userID uuid.UUID, promptID int, t
 	if text == "" {
 		return false, ErrEmptyContent
 	}
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE items SET content = $3, caption_prompt_id = NULL, updated_at = now()
-		WHERE user_id = $1 AND caption_prompt_id = $2`, userID, promptID, text)
-	if err != nil {
-		return false, fmt.Errorf("save caption: %w", err)
-	}
-	return tag.RowsAffected() == 1, nil
+	var found bool
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var itemID uuid.UUID
+		err := tx.QueryRow(ctx, `
+			UPDATE items SET content = $3, caption_prompt_id = NULL, updated_at = now()
+			WHERE user_id = $1 AND caption_prompt_id = $2
+			RETURNING id`, userID, promptID, text).Scan(&itemID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("save caption: %w", err)
+		}
+		found = true
+		return tagFromText(ctx, tx, itemID, text)
+	})
+	return found, err
 }
 
 // Media returns the photos and videos of the user's item, in the order they were sent.

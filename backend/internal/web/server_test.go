@@ -59,6 +59,8 @@ type fakeGTD struct {
 	media    map[uuid.UUID][]gtd.Media
 	moves    map[uuid.UUID]gtd.Decision
 	comments map[uuid.UUID][]gtd.Comment // by item
+	tags     map[uuid.UUID][]string
+	props    map[uuid.UUID][]gtd.Property
 	captured []string
 }
 
@@ -148,6 +150,54 @@ func (f *fakeGTD) DeleteComment(_ context.Context, userID, commentID uuid.UUID) 
 	return gtd.ErrCommentNotFound
 }
 
+func (f *fakeGTD) ItemTags(_ context.Context, userID, itemID uuid.UUID) ([]string, error) {
+	if err := f.mine(userID, itemID); err != nil {
+		return nil, err
+	}
+	return f.tags[itemID], nil
+}
+
+func (f *fakeGTD) SetTags(_ context.Context, userID, itemID uuid.UUID, tags []string) ([]string, error) {
+	if err := f.mine(userID, itemID); err != nil {
+		return nil, err
+	}
+	for _, t := range tags {
+		if strings.ContainsAny(t, " ,") {
+			return nil, gtd.ErrBadTag
+		}
+	}
+	f.tags[itemID] = tags
+	return tags, nil
+}
+
+func (f *fakeGTD) ItemProperties(_ context.Context, userID, itemID uuid.UUID) ([]gtd.Property, error) {
+	if err := f.mine(userID, itemID); err != nil {
+		return nil, err
+	}
+	return f.props[itemID], nil
+}
+
+func (f *fakeGTD) SetProperties(_ context.Context, userID, itemID uuid.UUID, props []gtd.Property) ([]gtd.Property, error) {
+	if err := f.mine(userID, itemID); err != nil {
+		return nil, err
+	}
+	for _, p := range props {
+		if p.Key == "" {
+			return nil, gtd.ErrBadProperty
+		}
+	}
+	f.props[itemID] = props
+	return props, nil
+}
+
+func (f *fakeGTD) TagNames(context.Context, uuid.UUID) ([]string, error) {
+	return []string{"trip"}, nil
+}
+
+func (f *fakeGTD) PropertyValues(context.Context, uuid.UUID) (map[string][]string, error) {
+	return map[string][]string{"area": {"Work"}}, nil
+}
+
 func (f *fakeGTD) Complete(_ context.Context, userID, itemID uuid.UUID) error {
 	if err := f.mine(userID, itemID); err != nil {
 		return gtd.ErrNotOpen
@@ -210,7 +260,7 @@ func newAPIHarness(t *testing.T) *apiHarness {
 	g := &fakeGTD{
 		owner: owner, lists: map[gtd.List][]gtd.Entry{}, items: map[uuid.UUID]gtd.Item{},
 		media: map[uuid.UUID][]gtd.Media{}, moves: map[uuid.UUID]gtd.Decision{},
-		comments: map[uuid.UUID][]gtd.Comment{},
+		comments: map[uuid.UUID][]gtd.Comment{}, tags: map[uuid.UUID][]string{}, props: map[uuid.UUID][]gtd.Property{},
 	}
 	tg := &fakeTelegram{fileServer: files.URL, sent: map[int64][]gtd.Media{}}
 	users := fakeUsers{tgOwner: {ID: owner, Locale: i18n.EN, Timezone: "Asia/Tbilisi"}}
@@ -311,7 +361,7 @@ func TestBoard(t *testing.T) {
 	x := newAPIHarness(t)
 	photoItem := uuid.New()
 	x.gtd.lists[gtd.ListNext] = []gtd.Entry{{
-		ID: photoItem, Content: "receipt", ContextName: "Home", Comments: 2,
+		ID: photoItem, Content: "receipt", ContextName: "Home", Comments: 2, Tags: []string{"trip"},
 		Cover: &gtd.Media{Kind: gtd.MediaVideo, FileID: "clip", ThumbFileID: "clip-thumb"},
 	}}
 	x.gtd.lists[gtd.ListCalendar] = []gtd.Entry{{
@@ -326,15 +376,20 @@ func TestBoard(t *testing.T) {
 			Cards []cardJSON
 			More  bool
 		}
-		Projects []projectJSON
-		Contexts []contextJSON
+		Projects   []projectJSON
+		Contexts   []contextJSON
+		Tags       []string
+		Properties map[string][]string
 	}
 	r.decode(t, &board)
+	if len(board.Tags) != 1 || len(board.Properties["area"]) != 1 {
+		t.Fatalf("board tags = %v, properties = %v", board.Tags, board.Properties)
+	}
 	if len(board.Lists) != 6 || len(board.Lists["inbox"].Cards) != 0 || len(board.Projects) != 1 || len(board.Contexts) != 1 {
 		t.Fatalf("board = %s", r.Body)
 	}
 	next := board.Lists["next"].Cards[0]
-	if next.ContextName != "Home" || next.Comments != 2 || next.Cover == nil || next.Cover.Kind != "video" || next.Cover.ThumbURL == nil {
+	if next.ContextName != "Home" || next.Comments != 2 || len(next.Tags) != 1 || next.Cover == nil || next.Cover.Kind != "video" || next.Cover.ThumbURL == nil {
 		t.Fatalf("next card = %+v", next)
 	}
 	cal := board.Lists["calendar"].Cards[0]
@@ -494,4 +549,35 @@ func TestComments(t *testing.T) {
 		t.Fatalf("delete = %d, left %v", r.Code, x.gtd.comments[id])
 	}
 	x.do("DELETE", "/api/v1/comments/"+added.ID.String(), x.token, nil).wantProblem(t, http.StatusNotFound, "not_found")
+}
+
+func TestTagsAndProperties(t *testing.T) {
+	x := newAPIHarness(t)
+	id := uuid.New()
+	x.gtd.items[id] = gtd.Item{ID: id, List: gtd.ListInbox, Content: "trip"}
+	path := "/api/v1/items/" + id.String()
+
+	var tags struct{ Tags []string }
+	x.do("PUT", path+"/tags", x.token, map[string]any{"tags": []string{"trip", "work"}}).decode(t, &tags)
+	if len(tags.Tags) != 2 {
+		t.Fatalf("tags = %v", tags.Tags)
+	}
+	x.do("PUT", path+"/tags", x.token, map[string]any{"tags": []string{"two words"}}).wantProblem(t, http.StatusUnprocessableEntity, "invalid_tag")
+	x.do("PUT", "/api/v1/items/"+uuid.New().String()+"/tags", x.token, map[string]any{"tags": []string{}}).wantProblem(t, http.StatusNotFound, "not_found")
+
+	var props struct{ Properties []propertyJSON }
+	x.do("PUT", path+"/properties", x.token, map[string]any{"properties": []propertyJSON{{Key: "area", Value: "Work"}}}).decode(t, &props)
+	if len(props.Properties) != 1 || props.Properties[0] != (propertyJSON{Key: "area", Value: "Work"}) {
+		t.Fatalf("properties = %v", props.Properties)
+	}
+	x.do("PUT", path+"/properties", x.token, map[string]any{"properties": []propertyJSON{{Value: "x"}}}).wantProblem(t, http.StatusUnprocessableEntity, "invalid_property")
+
+	var item struct {
+		Tags       []string
+		Properties []propertyJSON
+	}
+	x.do("GET", path, x.token, nil).decode(t, &item)
+	if len(item.Tags) != 2 || len(item.Properties) != 1 {
+		t.Fatalf("item = %+v", item)
+	}
 }
