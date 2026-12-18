@@ -178,3 +178,23 @@ func (d decisionJSON) calendar(loc *time.Location) (gtd.Decision, error) {
 	}
 	return gtd.Calendar{DueAt: at}, nil
 }
+
+// setText replaces an item's title and description: {"content": "…", "description": "…"}.
+func (s *Server) setText(w http.ResponseWriter, r *http.Request, sess Session) {
+	id, ok := itemID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Content     string `json:"content"`
+		Description string `json:"description"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if err := s.gtd.SetText(r.Context(), sess.User.ID, id, body.Content, body.Description); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

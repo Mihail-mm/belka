@@ -80,7 +80,7 @@ func filterSQL(f Filter, first int) (string, []any, error) {
 	}
 	if q := strings.TrimSpace(f.Query); q != "" {
 		pattern := w.arg("%" + likeEscaper.Replace(q) + "%")
-		w.add("(i.content ILIKE " + pattern + " OR EXISTS (SELECT 1 FROM item_comments c WHERE c.item_id = i.id AND c.body ILIKE " + pattern + "))")
+		w.add("(i.content ILIKE " + pattern + " OR i.description ILIKE " + pattern + " OR EXISTS (SELECT 1 FROM item_comments c WHERE c.item_id = i.id AND c.body ILIKE " + pattern + "))")
 	}
 	if f.HasMedia {
 		w.add("EXISTS (SELECT 1 FROM item_media m WHERE m.item_id = i.id)")

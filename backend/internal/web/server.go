@@ -43,6 +43,7 @@ type GTD interface {
 	EditComment(ctx context.Context, userID, commentID uuid.UUID, body string) (gtd.Comment, error)
 	DeleteComment(ctx context.Context, userID, commentID uuid.UUID) error
 	ItemTags(ctx context.Context, userID, itemID uuid.UUID) ([]string, error)
+	SetText(ctx context.Context, userID, itemID uuid.UUID, title, description string) error
 	SetTags(ctx context.Context, userID, itemID uuid.UUID, tags []string) ([]string, error)
 	ItemProperties(ctx context.Context, userID, itemID uuid.UUID) ([]gtd.Property, error)
 	SetProperties(ctx context.Context, userID, itemID uuid.UUID, props []gtd.Property) ([]gtd.Property, error)
@@ -110,6 +111,7 @@ func (s *Server) Routes(mux interface{ Handle(string, http.Handler) }) {
 	signedIn("GET /api/v1/board", s.board)
 	signedIn("GET /api/v1/items/{id}", s.item)
 	signedIn("POST /api/v1/items", s.addItem)
+	signedIn("PUT /api/v1/items/{id}/text", s.setText)
 	signedIn("POST /api/v1/items/{id}/complete", s.completeItem)
 	signedIn("POST /api/v1/items/{id}/move", s.moveItem)
 	signedIn("POST /api/v1/items/{id}/send-media", s.sendMedia)

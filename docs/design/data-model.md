@@ -198,6 +198,7 @@ CREATE TABLE items (
     list                text NOT NULL
                         CHECK (list IN ('inbox', 'trash', 'notes', 'waiting', 'calendar', 'someday', 'next')),
     content             text NOT NULL DEFAULT '',
+    description         text,                 -- the user's own details beside the title (00017)
     source              text NOT NULL CHECK (source IN ('text', 'voice')),
     voice_file_id       text,
     transcription       text NOT NULL DEFAULT 'none'

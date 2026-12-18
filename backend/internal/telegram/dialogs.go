@@ -20,6 +20,7 @@ const (
 	stepWaitingChoice  inputStep = "waiting_choice" // by when it is expected, chosen with a button
 	stepWaitingDate    inputStep = "waiting_date"   // the same, typed
 	stepDate           inputStep = "date"
+	stepTitle          inputStep = "title" // a shorter title; the rest of the text goes to the description
 	stepOutcome        inputStep = "project_outcome"
 	stepPlan           inputStep = "project_plan"
 	stepFirstStep      inputStep = "project_first_step"

@@ -103,6 +103,9 @@ func (h *Handlers) showMedia(ctx context.Context, u identity.User, data string) 
 // itemText is an item's content with where it was forwarded from.
 func itemText(item gtd.Item) string {
 	text := shown(item.Content)
+	if item.Description != "" {
+		text += "\n\n" + shown(item.Description)
+	}
 	if item.Forward.From != "" {
 		text += "\n\n↪ " + item.Forward.From
 	}

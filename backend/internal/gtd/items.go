@@ -34,9 +34,11 @@ type Item struct {
 	ID      uuid.UUID
 	List    List
 	Content string
-	Done    bool
-	Forward Forward
-	Event   EventDetails
+	// Description is the user's own details of the item, beside its title.
+	Description string
+	Done        bool
+	Forward     Forward
+	Event       EventDetails
 }
 
 // EventDetails is what the Google event an item was pulled from says besides its title
@@ -55,12 +57,13 @@ type Context struct {
 
 // itemColumns are the columns scanItem reads.
 const itemColumns = `id, list, content, completed_at IS NOT NULL, coalesce(forward_from, ''), coalesce(forward_url, ''),
-	coalesce(google_meeting_url, ''), coalesce(google_location, ''), coalesce(google_description, '')`
+	coalesce(google_meeting_url, ''), coalesce(google_location, ''), coalesce(google_description, ''),
+	coalesce(description, '')`
 
 func scanItem(row pgx.Row) (Item, error) {
 	var it Item
 	err := row.Scan(&it.ID, &it.List, &it.Content, &it.Done, &it.Forward.From, &it.Forward.URL,
-		&it.Event.MeetingURL, &it.Event.Location, &it.Event.Description)
+		&it.Event.MeetingURL, &it.Event.Location, &it.Event.Description, &it.Description)
 	return it, err
 }
 

@@ -48,13 +48,14 @@ export interface Item {
   id: string;
   list: ListName | "trash";
   content: string;
+  description: string; // the user's own details beside the title
   done: boolean;
   forward_from: string;
   forward_url: string;
   // What the Google event the item was pulled from says; empty for other items.
   meeting_url: string;
   location: string;
-  description: string;
+  google_description: string;
   media: Media[];
   comments: Comment[];
   tags: string[];
@@ -132,6 +133,8 @@ export const api = {
   board: (query: string) => call<Board>("GET", query ? `/board?${query}` : "/board"),
   item: (id: string) => call<Item>("GET", `/items/${id}`),
   add: (content: string) => call<{ id: string }>("POST", "/items", { content }),
+  setText: (id: string, content: string, description: string) =>
+    call<void>("PUT", `/items/${id}/text`, { content, description }),
   complete: (id: string) => call<void>("POST", `/items/${id}/complete`),
   move: (id: string, decision: Decision) => call<void>("POST", `/items/${id}/move`, { decision }),
   sendMedia: (id: string) => call<void>("POST", `/items/${id}/send-media`),
