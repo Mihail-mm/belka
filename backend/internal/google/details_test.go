@@ -17,14 +17,17 @@ func TestMeetingURL(t *testing.T) {
 		e    apiEvent
 		want string
 	}{
-		"conference first":     {video, "https://us02web.zoom.us/j/123"},
-		"meet":                 {apiEvent{HangoutLink: "https://meet.google.com/abc"}, "https://meet.google.com/abc"},
-		"location":             {apiEvent{Location: "https://zoom.us/j/99?pwd=x"}, "https://zoom.us/j/99?pwd=x"},
-		"description href":     {apiEvent{Description: `Join: <a href="https://teams.microsoft.com/l/meetup-join/1">here</a>.`}, "https://teams.microsoft.com/l/meetup-join/1"},
-		"text ends a sentence": {apiEvent{Description: "Call at https://telemost.yandex.ru/j/42."}, "https://telemost.yandex.ru/j/42"},
-		"other links":          {apiEvent{Location: "Office", Description: "Agenda: https://docs.google.com/doc"}, ""},
-		"look-alike host":      {apiEvent{Location: "https://notzoom.us/j/1"}, ""},
-		"nothing":              {apiEvent{}, ""},
+		"conference first":             {video, "https://us02web.zoom.us/j/123"},
+		"meet":                         {apiEvent{HangoutLink: "https://meet.google.com/abc"}, "https://meet.google.com/abc"},
+		"location":                     {apiEvent{Location: "https://zoom.us/j/99?pwd=x"}, "https://zoom.us/j/99?pwd=x"},
+		"description href":             {apiEvent{Description: `Join: <a href="https://teams.microsoft.com/l/meetup-join/1">here</a>.`}, "https://teams.microsoft.com/l/meetup-join/1"},
+		"text ends a sentence":         {apiEvent{Description: "Call at https://telemost.yandex.ru/j/42."}, "https://telemost.yandex.ru/j/42"},
+		"other links":                  {apiEvent{Location: "Office", Description: "Agenda: https://docs.google.com/doc"}, ""},
+		"look-alike host":              {apiEvent{Location: "https://notzoom.us/j/1"}, ""},
+		"kontur talk description":      {apiEvent{Description: "Пара: https://itmo.ktalk.ru/flow_example."}, "https://itmo.ktalk.ru/flow_example"},
+		"kontur talk look-alike host":  {apiEvent{Description: "https://notktalk.ru/flow_example"}, ""},
+		"kontur talk deceptive suffix": {apiEvent{Description: "https://itmo.ktalk.ru.example.org/flow_example"}, ""},
+		"nothing":                      {apiEvent{}, ""},
 	} {
 		if got := meetingURL(c.e); got != c.want {
 			t.Errorf("%s: meetingURL = %q, want %q", name, got, c.want)
