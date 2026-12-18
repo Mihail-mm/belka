@@ -5,6 +5,7 @@ import { dayPassed, formatDay, formatDue, isOverdue } from "./dates";
 import { useEnv } from "./env";
 import { CustomProperties, TagsEditor } from "./CardLabels";
 import { CardText } from "./CardText";
+import { Linked } from "./Linked";
 import { Comments } from "./Comments";
 import { columns, type Column } from "./moves";
 
@@ -128,7 +129,9 @@ function Properties({ placed: { card, list }, item }: { placed: Placed; item: It
       )}
       {item?.location && <Property icon="📍" label={t.props.location} value={item.location} />}
       {item?.google_description && (
-        <Property icon="¶" label={t.props.googleDescription} value={<span className="description">{item.google_description}</span>} />
+        <Property icon="¶" label={t.props.googleDescription} value={<span className="description">
+              <Linked text={item.google_description} />
+            </span>} />
       )}
       {card.read_only && <Property icon="↪" label={t.props.source} value={t.readOnly} />}
       {item?.forward_from && (

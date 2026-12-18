@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, type Item } from "./api";
 import { useEnv } from "./env";
+import { Linked } from "./Linked";
 import { canShorten, joinParagraphs, splitTitle } from "./text";
 
 interface Props {
@@ -39,9 +40,11 @@ export function CardText({ item, readOnly, onSaved, onError }: Props) {
     return (
       <>
         <h2 className={readOnly ? "title" : "title editable"} onClick={readOnly ? undefined : startEditing}>
-          {item.content || "…"}
+          {item.content ? <Linked text={item.content} /> : "…"}
         </h2>
-        {item.description && <p className="card-description">{item.description}</p>}
+        {item.description && <p className="card-description">
+            <Linked text={item.description} />
+          </p>}
         {!readOnly && (
           <div className="text-actions">
             <button className="link" onClick={startEditing}>
