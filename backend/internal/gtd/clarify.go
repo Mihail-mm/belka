@@ -165,7 +165,7 @@ func apply(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, content str
 	case Inbox:
 		sql = `UPDATE items SET list = 'inbox', updated_at = now()` + where
 	case Trash:
-		sql = `UPDATE items SET list = 'trash', updated_at = now()` + where
+		sql = `UPDATE items SET list = 'trash', trashed_at = now(), updated_at = now()` + where
 	case Note:
 		sql = `UPDATE items SET list = 'notes', updated_at = now()` + where
 	case Someday:

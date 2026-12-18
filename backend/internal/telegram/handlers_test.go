@@ -118,10 +118,11 @@ type capturedVoice struct {
 }
 
 type fakeGTD struct {
-	items     map[uuid.UUID]*fakeItem
-	contexts  []gtd.Context
-	projects  []gtd.ProjectSummary
-	decisions map[uuid.UUID]gtd.Decision
+	pushPending bool // DeleteForever waits for a Google push
+	items       map[uuid.UUID]*fakeItem
+	contexts    []gtd.Context
+	projects    []gtd.ProjectSummary
+	decisions   map[uuid.UUID]gtd.Decision
 	// contextsInUse are contexts with open next actions, which cannot be deleted.
 	contextsInUse map[uuid.UUID]bool
 	seq           int
@@ -469,6 +470,27 @@ func (f *fakeGTD) Retitle(_ context.Context, _ uuid.UUID, id uuid.UUID, title st
 	}
 	rest, _ := strings.CutPrefix(it.Content, title)
 	it.Content, it.Description = title, strings.TrimSpace(rest)
+	return nil
+}
+
+func (f *fakeGTD) Restore(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
+	it, ok := f.items[id]
+	if !ok || it.List != gtd.ListTrash {
+		return gtd.ErrNotInTrash
+	}
+	it.List = gtd.ListInbox
+	return nil
+}
+
+func (f *fakeGTD) DeleteForever(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
+	it, ok := f.items[id]
+	if !ok || it.List != gtd.ListTrash {
+		return gtd.ErrNotInTrash
+	}
+	if f.pushPending {
+		return gtd.ErrPushPending
+	}
+	delete(f.items, id)
 	return nil
 }
 

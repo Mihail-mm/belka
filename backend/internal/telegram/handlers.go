@@ -37,6 +37,8 @@ type GTD interface {
 	Contexts(ctx context.Context, userID uuid.UUID) ([]gtd.Context, error)
 	Clarify(ctx context.Context, userID, itemID uuid.UUID, d gtd.Decision) error
 	Retitle(ctx context.Context, userID, itemID uuid.UUID, title string) error
+	Restore(ctx context.Context, userID, itemID uuid.UUID) error
+	DeleteForever(ctx context.Context, userID, itemID uuid.UUID) error
 	ListPage(ctx context.Context, userID uuid.UUID, list gtd.List, page, size int) ([]gtd.Entry, bool, error)
 	FilteredPage(ctx context.Context, userID uuid.UUID, list gtd.List, f gtd.Filter, size int) ([]gtd.Entry, bool, error)
 	DayPlan(ctx context.Context, userID uuid.UUID, day gtd.Day, now time.Time) ([]gtd.PlanItem, error)
@@ -348,6 +350,8 @@ func (h *Handlers) Callback(ctx context.Context, telegramID int64, data string) 
 		return h.answerQuestion(ctx, u, data)
 	case strings.HasPrefix(data, contextPrefix):
 		return h.chooseContext(ctx, u, data)
+	case strings.HasPrefix(data, trashPrefix):
+		return h.trashAction(ctx, u, data)
 	case strings.HasPrefix(data, retitlePrefix):
 		return h.askTitle(ctx, u, data)
 	case strings.HasPrefix(data, expectedPrefix):

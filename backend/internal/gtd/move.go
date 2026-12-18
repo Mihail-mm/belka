@@ -64,7 +64,7 @@ func isNext(d Decision) bool {
 // resetToInbox drops what belonged to the item's list, so apply starts from an Inbox item.
 func resetToInbox(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, keepProject bool) error {
 	if _, err := tx.Exec(ctx, `
-		UPDATE items SET list = 'inbox', context_id = NULL,
+		UPDATE items SET list = 'inbox', trashed_at = NULL, context_id = NULL,
 		       project_id = CASE WHEN $3 THEN project_id END,
 		       due_at = NULL, due_all_day = false,
 		       waiting_for = NULL, waiting_since = NULL, waiting_expected_at = NULL,

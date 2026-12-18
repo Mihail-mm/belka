@@ -43,6 +43,9 @@ type GTD interface {
 	EditComment(ctx context.Context, userID, commentID uuid.UUID, body string) (gtd.Comment, error)
 	DeleteComment(ctx context.Context, userID, commentID uuid.UUID) error
 	ItemTags(ctx context.Context, userID, itemID uuid.UUID) ([]string, error)
+	ListPage(ctx context.Context, userID uuid.UUID, list gtd.List, page, size int) ([]gtd.Entry, bool, error)
+	Restore(ctx context.Context, userID, itemID uuid.UUID) error
+	DeleteForever(ctx context.Context, userID, itemID uuid.UUID) error
 	SetText(ctx context.Context, userID, itemID uuid.UUID, title, description string) error
 	SetTags(ctx context.Context, userID, itemID uuid.UUID, tags []string) ([]string, error)
 	ItemProperties(ctx context.Context, userID, itemID uuid.UUID) ([]gtd.Property, error)
@@ -113,6 +116,9 @@ func (s *Server) Routes(mux interface{ Handle(string, http.Handler) }) {
 	signedIn("POST /api/v1/items", s.addItem)
 	signedIn("PUT /api/v1/items/{id}/text", s.setText)
 	signedIn("POST /api/v1/items/{id}/complete", s.completeItem)
+	signedIn("GET /api/v1/trash", s.trash)
+	signedIn("POST /api/v1/items/{id}/restore", s.restoreItem)
+	signedIn("DELETE /api/v1/items/{id}", s.deleteItem)
 	signedIn("POST /api/v1/items/{id}/move", s.moveItem)
 	signedIn("POST /api/v1/items/{id}/send-media", s.sendMedia)
 	signedIn("POST /api/v1/items/{id}/comments", s.addComment)
@@ -166,6 +172,10 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		problem(w, http.StatusUnprocessableEntity, "invalid_property", err.Error())
 	case errors.Is(err, gtd.ErrNotOpen):
 		problem(w, http.StatusConflict, "not_open", "The item is already done or deleted.")
+	case errors.Is(err, gtd.ErrNotInTrash):
+		problem(w, http.StatusConflict, "not_in_trash", "The item is not in the trash.")
+	case errors.Is(err, gtd.ErrPushPending):
+		problem(w, http.StatusConflict, "google_push_pending", "The Google event is still being deleted. Try again in a minute.")
 	case errors.Is(err, gtd.ErrReadOnly):
 		problem(w, http.StatusConflict, "read_only", "An event of your Google calendar can only be changed in Google.")
 	case errors.Is(err, gtd.ErrContextNotFound):

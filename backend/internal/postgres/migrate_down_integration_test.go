@@ -359,3 +359,31 @@ func TestItemDescriptionMigrationRollsBack(t *testing.T) {
 		t.Fatalf("migrate up after rollback: %v", err)
 	}
 }
+
+func TestTrashedAtMigrationRollsBack(t *testing.T) {
+	pool, provider := freshSchema(t)
+	ctx := t.Context()
+	if _, err := provider.UpTo(ctx, 17); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, locale) VALUES ('00000000-0000-7000-8000-000000000001', 'en');
+		INSERT INTO items (id, user_id, list, content, source) VALUES
+			('00000000-0000-7000-8000-000000000002', '00000000-0000-7000-8000-000000000001', 'trash', 'junk', 'text');`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate up: %v", err)
+	}
+	var backfilled bool
+	if err := pool.QueryRow(ctx, `SELECT trashed_at IS NOT NULL FROM items`).Scan(&backfilled); err != nil || !backfilled {
+		t.Fatalf("trashed item without trashed_at (%v)", err)
+	}
+	if _, err := provider.DownTo(ctx, 17); err != nil {
+		t.Fatalf("roll back to 00017: %v", err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate up after rollback: %v", err)
+	}
+}

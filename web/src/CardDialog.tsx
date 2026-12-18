@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type Item, type Media, type Property as CardProperty } from "./api";
-import type { Placed } from "./Board";
+import type { Placed, Shown } from "./Board";
 import { dayPassed, formatDay, formatDue, isOverdue } from "./dates";
 import { useEnv } from "./env";
 import { CustomProperties, TagsEditor } from "./CardLabels";
@@ -10,16 +10,15 @@ import { Comments } from "./Comments";
 import { columns, type Column } from "./moves";
 
 interface Props {
-  placed: Placed;
+  placed: Shown;
   tagOptions: string[];
   propertyOptions: Record<string, string[]>;
+  actions: ReactNode; // what can be done with the card where it is: move it, or restore it from the trash
   onClose: () => void;
-  onMove: (target: Column) => void;
-  onComplete: () => void;
   onError: (err: unknown) => void;
 }
 
-export function CardDialog({ placed, tagOptions, propertyOptions, onClose, onMove, onComplete, onError }: Props) {
+export function CardDialog({ placed, tagOptions, propertyOptions, actions, onClose, onError }: Props) {
   const { t } = useEnv();
   const [item, setItem] = useState<Item | null>(null);
   const [sent, setSent] = useState(false);
@@ -74,30 +73,37 @@ export function CardDialog({ placed, tagOptions, propertyOptions, onClose, onMov
         )}
         {sent && <p className="muted">{t.sentToTelegram}</p>}
         {item && <Comments itemId={item.id} initial={item.comments} onError={onError} />}
-        {!placed.card.read_only && (
-          <>
-            <div className="move-to">
-              <span className="muted">{t.moveTo}</span>
-              {[...columns, "trash" as const]
-                .filter((c) => c !== placed.list)
-                .map((c) => (
-                  <button key={c} onClick={() => onMove(c)}>
-                    {c === "trash" ? `🗑 ${t.trash}` : t.columns[c][0]}
-                  </button>
-                ))}
-            </div>
-            <button className="primary" onClick={onComplete}>
-              ✓ {t.done}
-            </button>
-          </>
-        )}
+        {actions}
       </div>
     </div>
   );
 }
 
+// MoveActions moves a board card to another list or completes it.
+export function MoveActions({ placed, onMove, onComplete }: { placed: Placed; onMove: (target: Column) => void; onComplete: () => void }) {
+  const { t } = useEnv();
+  if (placed.card.read_only) return null;
+  return (
+    <>
+      <div className="move-to">
+        <span className="muted">{t.moveTo}</span>
+        {[...columns, "trash" as const]
+          .filter((c) => c !== placed.list)
+          .map((c) => (
+            <button key={c} onClick={() => onMove(c)}>
+              {c === "trash" ? `🗑 ${t.trash}` : t.columns[c][0]}
+            </button>
+          ))}
+      </div>
+      <button className="primary" onClick={onComplete}>
+        ✓ {t.done}
+      </button>
+    </>
+  );
+}
+
 // Properties lists what the card is filed under, one row per field that is set.
-function Properties({ placed: { card, list }, item }: { placed: Placed; item: Item | null }) {
+function Properties({ placed: { card, list }, item }: { placed: Shown; item: Item | null }) {
   const { t, locale, tz } = useEnv();
   const now = new Date();
   const day = (iso: string) => formatDay(new Date(iso), locale, tz, now);
@@ -105,7 +111,8 @@ function Properties({ placed: { card, list }, item }: { placed: Placed; item: It
   const late = dayPassed(card.waiting_expected_at, tz, now);
   return (
     <dl className="props">
-      <Property icon="≡" label={t.props.list} value={t.columns[list][0]} />
+      <Property icon="≡" label={t.props.list} value={list === "trash" ? `🗑 ${t.trash}` : t.columns[list][0]} />
+      {card.trashed_at && <Property icon="🗑" label={t.props.trashedAt} value={day(card.trashed_at)} />}
       {card.context_name && <Property icon="@" label={t.props.context} value={card.context_name} />}
       {card.project_title && <Property icon="◈" label={t.props.project} value={card.project_title} />}
       {card.due_at && (

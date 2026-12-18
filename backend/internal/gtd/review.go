@@ -120,7 +120,7 @@ func (s *Service) ReconsiderSomeday(ctx context.Context, userID, itemID uuid.UUI
 		return fmt.Errorf("someday items go to the inbox or the trash, not %q", to)
 	}
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE items SET list = $3, updated_at = now()
+		UPDATE items SET list = $3, trashed_at = CASE WHEN $3 = 'trash' THEN now() END, updated_at = now()
 		WHERE id = $1 AND user_id = $2 AND list = 'someday' AND completed_at IS NULL`, itemID, userID, to)
 	if err != nil {
 		return fmt.Errorf("move someday item: %w", err)

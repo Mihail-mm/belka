@@ -23,6 +23,7 @@ export interface Card {
   comments: number;
   tags: string[];
   cover: Media | null;
+  trashed_at?: string; // only in the trash
 }
 
 export interface Project {
@@ -135,6 +136,9 @@ export const api = {
   add: (content: string) => call<{ id: string }>("POST", "/items", { content }),
   setText: (id: string, content: string, description: string) =>
     call<void>("PUT", `/items/${id}/text`, { content, description }),
+  trash: (page: number) => call<{ cards: Card[]; more: boolean }>("GET", `/trash?page=${page}`),
+  restore: (id: string) => call<void>("POST", `/items/${id}/restore`),
+  deleteForever: (id: string) => call<void>("DELETE", `/items/${id}`),
   complete: (id: string) => call<void>("POST", `/items/${id}/complete`),
   move: (id: string, decision: Decision) => call<void>("POST", `/items/${id}/move`, { decision }),
   sendMedia: (id: string) => call<void>("POST", `/items/${id}/send-media`),

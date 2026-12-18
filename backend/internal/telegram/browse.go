@@ -30,6 +30,7 @@ const (
 	viewSomeday  view = "s"
 	viewNotes    view = "o"
 	viewProjects view = "p"
+	viewTrash    view = "t"
 )
 
 // browseCommands are the list commands, in menu order.
@@ -43,6 +44,7 @@ var browseCommands = []struct {
 	{"/someday", viewSomeday},
 	{"/notes", viewNotes},
 	{"/projects", viewProjects},
+	{"/trash", viewTrash},
 }
 
 // browseView returns the view a command opens.
@@ -63,6 +65,7 @@ var (
 		viewSomeday:  i18n.DestSomeday,
 		viewNotes:    i18n.DestNotes,
 		viewProjects: i18n.DestProject,
+		viewTrash:    i18n.DestTrash,
 	}
 	viewLists = map[view]gtd.List{
 		viewNext:     gtd.ListNext,
@@ -70,6 +73,7 @@ var (
 		viewCalendar: gtd.ListCalendar,
 		viewSomeday:  gtd.ListSomeday,
 		viewNotes:    gtd.ListNotes,
+		viewTrash:    gtd.ListTrash,
 	}
 	// completable views get a "✓ N" button per item.
 	completable = map[view]bool{viewNext: true, viewWaiting: true, viewCalendar: true}
@@ -200,7 +204,7 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 	if len(entries) == 0 {
 		b.WriteString("\n" + i18n.T(u.Locale, i18n.ListEmpty))
 	}
-	var done, shows, calls []Button
+	var done, restores, removes, shows, calls []Button
 	for i, e := range entries {
 		if v == viewNext && (i == 0 || e.ContextName != entries[i-1].ContextName) {
 			if i > 0 {
@@ -213,6 +217,10 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 		if completable[v] && !e.ReadOnly {
 			done = append(done, Button{Text: "✓ " + n, Data: donePrefix + string(v) + ":" + strconv.Itoa(page) + ":" + encodeID(e.ID)})
 		}
+		if v == viewTrash {
+			restore, remove := trashButtons(page, e, n)
+			restores, removes = append(restores, restore), append(removes, remove)
+		}
 		if e.Cover != nil {
 			shows = append(shows, Button{Text: "🖼 " + n, Data: showMediaPrefix + encodeID(e.ID)})
 		}
@@ -221,7 +229,9 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 		}
 	}
 
-	keyboard := append(buttonRows(done), buttonRows(shows)...)
+	keyboard := append(buttonRows(done), buttonRows(restores)...)
+	keyboard = append(keyboard, buttonRows(removes)...)
+	keyboard = append(keyboard, buttonRows(shows)...)
 	keyboard = append(keyboard, buttonRows(calls)...)
 	if nav := navRow(v, page, more); nav != nil {
 		keyboard = append(keyboard, nav)
@@ -274,6 +284,8 @@ func entryLine(u identity.User, v view, e gtd.Entry, now time.Time, loc *time.Lo
 			return "⚠ " + line
 		}
 		return line
+	case viewTrash:
+		return content + " · " + formatDate(e.TrashedAt, false, now, loc)
 	case viewCalendar:
 		line := formatDate(e.DueAt, !e.DueAllDay, now, loc) + " — " + content
 		if !e.ReadOnly && overdue(e, now, loc) { // a past Google event needs no action

@@ -47,43 +47,49 @@ const (
 	Context15Min    Key = "context_15min"
 
 	// Clarify flow.
-	Yes               Key = "yes"
-	No                Key = "no"
-	QActionable       Key = "q_actionable"
-	QUseful           Key = "q_useful"
-	QMine             Key = "q_mine"
-	QNow              Key = "q_now"
-	QFixedDate        Key = "q_fixed_date"
-	QSingleStep       Key = "q_single_step"
-	QTwoMinutes       Key = "q_two_minutes"
-	QDoItNow          Key = "q_do_it_now"
-	DoneButton        Key = "done_button"
-	LaterButton       Key = "later_button"
-	AskContext        Key = "ask_context"
-	AskWaitingFor     Key = "ask_waiting_for"
-	RetitleButton     Key = "retitle_button"
-	AskTitle          Key = "ask_title"
-	AskDate           Key = "ask_date"
-	BadDate           Key = "bad_date"
-	PastDate          Key = "past_date"
-	AskExpected       Key = "ask_expected"      // by when the answer to a waiting item is expected
-	AskExpectedDate   Key = "ask_expected_date" // the same, typed
-	ExpectedTomorrow  Key = "expected_tomorrow"
-	ExpectedIn3Days   Key = "expected_in_3_days"
-	ExpectedInAWeek   Key = "expected_in_a_week"
-	NoDateButton      Key = "no_date_button"
-	OtherDateButton   Key = "other_date_button"
-	AskOutcome        Key = "ask_outcome"
-	AskPlan           Key = "ask_plan"
-	AskFirstStep      Key = "ask_first_step"
-	EmptyAnswer       Key = "empty_answer"
-	CapturedNotAnswer Key = "captured_not_answer" // text during a dialog that is not a reply to the question
-	Moved             Key = "moved"               // format: item content, destination
-	InboxEmpty        Key = "inbox_empty"
-	AlreadySorted     Key = "already_sorted"
-	ItemGone          Key = "item_gone"
-	AskCaption        Key = "ask_caption"
-	ClarifyStopped    Key = "clarify_stopped"
+	Yes           Key = "yes"
+	No            Key = "no"
+	QActionable   Key = "q_actionable"
+	QUseful       Key = "q_useful"
+	QMine         Key = "q_mine"
+	QNow          Key = "q_now"
+	QFixedDate    Key = "q_fixed_date"
+	QSingleStep   Key = "q_single_step"
+	QTwoMinutes   Key = "q_two_minutes"
+	QDoItNow      Key = "q_do_it_now"
+	DoneButton    Key = "done_button"
+	LaterButton   Key = "later_button"
+	AskContext    Key = "ask_context"
+	AskWaitingFor Key = "ask_waiting_for"
+	RetitleButton Key = "retitle_button"
+	// The trash (/trash).
+	Restored             Key = "restored"        // format: item content
+	DeletedForever       Key = "deleted_forever" // format: item content
+	ConfirmDeleteForever Key = "confirm_delete_forever"
+	DeleteForeverButton  Key = "delete_forever_button"
+	GooglePushPending    Key = "google_push_pending"
+	AskTitle             Key = "ask_title"
+	AskDate              Key = "ask_date"
+	BadDate              Key = "bad_date"
+	PastDate             Key = "past_date"
+	AskExpected          Key = "ask_expected"      // by when the answer to a waiting item is expected
+	AskExpectedDate      Key = "ask_expected_date" // the same, typed
+	ExpectedTomorrow     Key = "expected_tomorrow"
+	ExpectedIn3Days      Key = "expected_in_3_days"
+	ExpectedInAWeek      Key = "expected_in_a_week"
+	NoDateButton         Key = "no_date_button"
+	OtherDateButton      Key = "other_date_button"
+	AskOutcome           Key = "ask_outcome"
+	AskPlan              Key = "ask_plan"
+	AskFirstStep         Key = "ask_first_step"
+	EmptyAnswer          Key = "empty_answer"
+	CapturedNotAnswer    Key = "captured_not_answer" // text during a dialog that is not a reply to the question
+	Moved                Key = "moved"               // format: item content, destination
+	InboxEmpty           Key = "inbox_empty"
+	AlreadySorted        Key = "already_sorted"
+	ItemGone             Key = "item_gone"
+	AskCaption           Key = "ask_caption"
+	ClarifyStopped       Key = "clarify_stopped"
 
 	// Lists.
 	ListEmpty           Key = "list_empty"
@@ -313,43 +319,48 @@ var catalog = map[Locale]map[Key]string{
 		ContextInternet:  "Интернет",
 		Context15Min:     "15 минут",
 
-		Yes:               "Да",
-		No:                "Нет",
-		QActionable:       "Это требует действий?",
-		QUseful:           "Пригодится позже?",
-		QMine:             "Это делаете вы?",
-		QNow:              "Это нужно делать сейчас, а не когда-нибудь?",
-		QFixedDate:        "Есть точная дата или время?",
-		QSingleStep:       "Это одно действие?",
-		QTwoMinutes:       "Займёт меньше 2 минут?",
-		QDoItNow:          "Сделайте прямо сейчас. Готово?",
-		DoneButton:        "✓ Сделано",
-		LaterButton:       "Позже",
-		AskContext:        "Где это можно сделать? Выберите контекст:",
-		AskWaitingFor:     "От кого ждёте? Напишите имя.",
-		RetitleButton:     "✏️ Название",
-		AskTitle:          "Напишите короткое название. Остальной текст уйдёт в описание.",
-		AskDate:           "Когда? Напишите дату: 25.12 или 25.12 14:30",
-		BadDate:           "Не понял дату. Напишите так: 25.12 или 25.12 14:30",
-		PastDate:          "Эта дата уже прошла. Напишите будущую.",
-		AskExpected:       "К какому дню ждёте ответ?",
-		AskExpectedDate:   "К какому дню? Напишите дату: 25.12",
-		ExpectedTomorrow:  "Завтра",
-		ExpectedIn3Days:   "Через 3 дня",
-		ExpectedInAWeek:   "Через неделю",
-		NoDateButton:      "Без даты",
-		OtherDateButton:   "Другая дата…",
-		AskOutcome:        "Это проект. Какой будет результат, когда он завершён?",
-		AskPlan:           "Примерный план? Напишите его или отправьте «-», чтобы пропустить.",
-		AskFirstStep:      "Какой первый шаг?",
-		EmptyAnswer:       "Напишите ответ текстом.",
-		CapturedNotAnswer: "✓ Во входящих. Чтобы ответить на мой вопрос, ответьте (reply) на его сообщение.",
-		Moved:             "✓ «%s» → %s",
-		InboxEmpty:        "Входящие пусты 🎉",
-		AlreadySorted:     "Это уже разобрано.",
-		ItemGone:          "Этой записи больше нет.",
-		AskCaption:        "Что это? Ответьте на это сообщение подписью — тогда запись попадёт в разбор.",
-		ClarifyStopped:    "Разбор остановлен. Продолжить — /inbox",
+		Yes:                  "Да",
+		No:                   "Нет",
+		QActionable:          "Это требует действий?",
+		QUseful:              "Пригодится позже?",
+		QMine:                "Это делаете вы?",
+		QNow:                 "Это нужно делать сейчас, а не когда-нибудь?",
+		QFixedDate:           "Есть точная дата или время?",
+		QSingleStep:          "Это одно действие?",
+		QTwoMinutes:          "Займёт меньше 2 минут?",
+		QDoItNow:             "Сделайте прямо сейчас. Готово?",
+		DoneButton:           "✓ Сделано",
+		LaterButton:          "Позже",
+		AskContext:           "Где это можно сделать? Выберите контекст:",
+		AskWaitingFor:        "От кого ждёте? Напишите имя.",
+		RetitleButton:        "✏️ Название",
+		Restored:             "↩ «%s» снова во «Входящих».",
+		DeletedForever:       "✕ «%s» удалено навсегда.",
+		ConfirmDeleteForever: "Удалить «%s» навсегда? Вернуть будет нельзя.",
+		DeleteForeverButton:  "✕ Удалить навсегда",
+		GooglePushPending:    "Событие ещё удаляется из Google Календаря — попробуйте через минуту.",
+		AskTitle:             "Напишите короткое название. Остальной текст уйдёт в описание.",
+		AskDate:              "Когда? Напишите дату: 25.12 или 25.12 14:30",
+		BadDate:              "Не понял дату. Напишите так: 25.12 или 25.12 14:30",
+		PastDate:             "Эта дата уже прошла. Напишите будущую.",
+		AskExpected:          "К какому дню ждёте ответ?",
+		AskExpectedDate:      "К какому дню? Напишите дату: 25.12",
+		ExpectedTomorrow:     "Завтра",
+		ExpectedIn3Days:      "Через 3 дня",
+		ExpectedInAWeek:      "Через неделю",
+		NoDateButton:         "Без даты",
+		OtherDateButton:      "Другая дата…",
+		AskOutcome:           "Это проект. Какой будет результат, когда он завершён?",
+		AskPlan:              "Примерный план? Напишите его или отправьте «-», чтобы пропустить.",
+		AskFirstStep:         "Какой первый шаг?",
+		EmptyAnswer:          "Напишите ответ текстом.",
+		CapturedNotAnswer:    "✓ Во входящих. Чтобы ответить на мой вопрос, ответьте (reply) на его сообщение.",
+		Moved:                "✓ «%s» → %s",
+		InboxEmpty:           "Входящие пусты 🎉",
+		AlreadySorted:        "Это уже разобрано.",
+		ItemGone:             "Этой записи больше нет.",
+		AskCaption:           "Что это? Ответьте на это сообщение подписью — тогда запись попадёт в разбор.",
+		ClarifyStopped:       "Разбор остановлен. Продолжить — /inbox",
 
 		ListEmpty:           "Здесь пусто.",
 		WaitingLine:         "%s — %s, с %s",
@@ -507,7 +518,7 @@ var catalog = map[Locale]map[Key]string{
 
 1. Записывайте. Текст, голосовое, фото, видео или пересланное сообщение сразу попадает во «Входящие» — без вопросов. Фото без подписи я попрошу подписать.
 2. Разбирайте. /inbox показывает записи по одной; на вопросы отвечайте кнопками. Каждая запись уходит в свой список: корзина, заметки, когда-нибудь, следующие действия (с контекстом), ожидание (кого ждём и к какому дню), календарь или проект.
-3. Делайте. /next — следующие действия по контекстам, /calendar, /waiting, /projects, /someday, /notes — остальные списки. ✓ отмечает сделанное. /board открывает все списки на одной доске.
+3. Делайте. /next — следующие действия по контекстам, /calendar, /waiting, /projects, /someday, /notes — остальные списки, /trash — корзина. ✓ отмечает сделанное. /board открывает все списки на одной доске.
    /today — план на сегодня: утром выберите дела, ▶ запускает таймер, ⏹ останавливает; вечером я покажу план и факт и спрошу, сколько заняло сделанное.
 4. Оглядывайтесь. Вечером я напомню разобрать «Входящие», раз в неделю — провести обзор (/review). Время, язык и часовой пояс — в /settings, контексты — в /contexts.
 
@@ -539,43 +550,48 @@ var catalog = map[Locale]map[Key]string{
 		ContextInternet:  "Internet",
 		Context15Min:     "15 minutes",
 
-		Yes:               "Yes",
-		No:                "No",
-		QActionable:       "Is it actionable?",
-		QUseful:           "Will it be useful later?",
-		QMine:             "Is it yours to do?",
-		QNow:              "Is it for now rather than someday?",
-		QFixedDate:        "Is there a fixed date or time?",
-		QSingleStep:       "Is it a single action?",
-		QTwoMinutes:       "Will it take less than 2 minutes?",
-		QDoItNow:          "Do it right now. Done?",
-		DoneButton:        "✓ Done",
-		LaterButton:       "Later",
-		AskContext:        "Where can it be done? Choose a context:",
-		AskWaitingFor:     "Who are you waiting for? Type a name.",
-		RetitleButton:     "✏️ Title",
-		AskTitle:          "Type a short title. The rest of the text goes to the description.",
-		AskDate:           "When? Type a date as day.month: 25.12 or 25.12 14:30",
-		BadDate:           "I didn't get the date. Type it as day.month: 25.12 or 25.12 14:30",
-		PastDate:          "That date has passed. Type a future one.",
-		AskExpected:       "By when do you expect it?",
-		AskExpectedDate:   "By which day? Type a date as day.month: 25.12",
-		ExpectedTomorrow:  "Tomorrow",
-		ExpectedIn3Days:   "In 3 days",
-		ExpectedInAWeek:   "In a week",
-		NoDateButton:      "No date",
-		OtherDateButton:   "Other date…",
-		AskOutcome:        "It's a project. What does done look like?",
-		AskPlan:           "A rough plan? Type it or send “-” to skip.",
-		AskFirstStep:      "What is the first step?",
-		EmptyAnswer:       "Please type your answer.",
-		CapturedNotAnswer: "✓ In your inbox. To answer my question, reply to its message.",
-		Moved:             "✓ “%s” → %s",
-		InboxEmpty:        "Inbox zero 🎉",
-		AlreadySorted:     "This has already been sorted.",
-		ItemGone:          "This item no longer exists.",
-		AskCaption:        "What is it? Reply to this message with a caption, and the item will be ready to clarify.",
-		ClarifyStopped:    "Sorting stopped. Resume with /inbox",
+		Yes:                  "Yes",
+		No:                   "No",
+		QActionable:          "Is it actionable?",
+		QUseful:              "Will it be useful later?",
+		QMine:                "Is it yours to do?",
+		QNow:                 "Is it for now rather than someday?",
+		QFixedDate:           "Is there a fixed date or time?",
+		QSingleStep:          "Is it a single action?",
+		QTwoMinutes:          "Will it take less than 2 minutes?",
+		QDoItNow:             "Do it right now. Done?",
+		DoneButton:           "✓ Done",
+		LaterButton:          "Later",
+		AskContext:           "Where can it be done? Choose a context:",
+		AskWaitingFor:        "Who are you waiting for? Type a name.",
+		RetitleButton:        "✏️ Title",
+		Restored:             "↩ “%s” is back in the Inbox.",
+		DeletedForever:       "✕ “%s” is deleted for good.",
+		ConfirmDeleteForever: "Delete “%s” for good? It cannot be brought back.",
+		DeleteForeverButton:  "✕ Delete for good",
+		GooglePushPending:    "The event is still being deleted from Google Calendar — try again in a minute.",
+		AskTitle:             "Type a short title. The rest of the text goes to the description.",
+		AskDate:              "When? Type a date as day.month: 25.12 or 25.12 14:30",
+		BadDate:              "I didn't get the date. Type it as day.month: 25.12 or 25.12 14:30",
+		PastDate:             "That date has passed. Type a future one.",
+		AskExpected:          "By when do you expect it?",
+		AskExpectedDate:      "By which day? Type a date as day.month: 25.12",
+		ExpectedTomorrow:     "Tomorrow",
+		ExpectedIn3Days:      "In 3 days",
+		ExpectedInAWeek:      "In a week",
+		NoDateButton:         "No date",
+		OtherDateButton:      "Other date…",
+		AskOutcome:           "It's a project. What does done look like?",
+		AskPlan:              "A rough plan? Type it or send “-” to skip.",
+		AskFirstStep:         "What is the first step?",
+		EmptyAnswer:          "Please type your answer.",
+		CapturedNotAnswer:    "✓ In your inbox. To answer my question, reply to its message.",
+		Moved:                "✓ “%s” → %s",
+		InboxEmpty:           "Inbox zero 🎉",
+		AlreadySorted:        "This has already been sorted.",
+		ItemGone:             "This item no longer exists.",
+		AskCaption:           "What is it? Reply to this message with a caption, and the item will be ready to clarify.",
+		ClarifyStopped:       "Sorting stopped. Resume with /inbox",
 
 		ListEmpty:           "Nothing here.",
 		WaitingLine:         "%s — %s, since %s",
@@ -733,7 +749,7 @@ var catalog = map[Locale]map[Key]string{
 
 1. Capture. Text, voice, photos, videos and forwarded messages go straight to your Inbox — no questions asked. If a photo has no caption, I'll ask for one.
 2. Sort. /inbox shows the items one by one; answer the questions with buttons. Each item goes to its list: trash, notes, someday, next actions (with a context), waiting (for whom and by when), calendar or a project.
-3. Do. /next shows next actions by context; /calendar, /waiting, /projects, /someday and /notes are the other lists. ✓ marks things done. /board opens all lists on one board.
+3. Do. /next shows next actions by context; /calendar, /waiting, /projects, /someday and /notes are the other lists, /trash is the trash. ✓ marks things done. /board opens all lists on one board.
    /today is the day plan: pick tasks in the morning, ▶ starts the timer, ⏹ stops it; in the evening I show the plan against what was done and ask how long things took.
 4. Look back. In the evening I remind you to sort the Inbox, once a week to do a review (/review). Times, language and timezone are in /settings, contexts in /contexts.
 

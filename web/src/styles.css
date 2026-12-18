@@ -729,3 +729,18 @@ input.invalid {
   min-width: 180px;
   padding: 5px 10px;
 }
+
+.dialog.trash {
+  width: min(960px, 100%);
+}
+
+.trash-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.move-to button.danger {
+  color: var(--warn);
+}

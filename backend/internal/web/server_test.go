@@ -163,6 +163,28 @@ func (f *fakeGTD) ItemTags(_ context.Context, userID, itemID uuid.UUID) ([]strin
 	return f.tags[itemID], nil
 }
 
+func (f *fakeGTD) ListPage(_ context.Context, _ uuid.UUID, list gtd.List, _, _ int) ([]gtd.Entry, bool, error) {
+	return f.lists[list], false, nil
+}
+
+func (f *fakeGTD) Restore(_ context.Context, userID, itemID uuid.UUID) error {
+	if f.mine(userID, itemID) != nil || f.items[itemID].List != gtd.ListTrash {
+		return gtd.ErrNotInTrash
+	}
+	it := f.items[itemID]
+	it.List = gtd.ListInbox
+	f.items[itemID] = it
+	return nil
+}
+
+func (f *fakeGTD) DeleteForever(_ context.Context, userID, itemID uuid.UUID) error {
+	if f.mine(userID, itemID) != nil || f.items[itemID].List != gtd.ListTrash {
+		return gtd.ErrNotInTrash
+	}
+	delete(f.items, itemID)
+	return nil
+}
+
 func (f *fakeGTD) SetText(_ context.Context, userID, itemID uuid.UUID, title, description string) error {
 	if err := f.mine(userID, itemID); err != nil {
 		return err
@@ -507,6 +529,42 @@ func TestItemChanges(t *testing.T) {
 	x.do("POST", "/api/v1/items/"+uuid.New().String()+"/move", x.token, map[string]any{"decision": map[string]any{"type": "someday"}}).
 		wantProblem(t, http.StatusConflict, "not_open")
 	x.do("POST", path+"/move", x.token, nil).wantProblem(t, http.StatusBadRequest, "bad_request")
+}
+
+func TestTrash(t *testing.T) {
+	x := newAPIHarness(t)
+	junk, kept := uuid.New(), uuid.New()
+	trashedAt := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	x.gtd.items[junk] = gtd.Item{ID: junk, List: gtd.ListTrash, Content: "junk"}
+	x.gtd.items[kept] = gtd.Item{ID: kept, List: gtd.ListInbox, Content: "kept"}
+	x.gtd.lists[gtd.ListTrash] = []gtd.Entry{{ID: junk, Content: "junk", TrashedAt: trashedAt}}
+
+	var page struct {
+		Cards []struct {
+			Content   string
+			TrashedAt time.Time `json:"trashed_at"`
+		}
+		More bool
+	}
+	x.do("GET", "/api/v1/trash", x.token, nil).decode(t, &page)
+	if len(page.Cards) != 1 || page.Cards[0].Content != "junk" || !page.Cards[0].TrashedAt.Equal(trashedAt) {
+		t.Fatalf("trash = %+v", page)
+	}
+	x.do("GET", "/api/v1/trash?page=-1", x.token, nil).wantProblem(t, http.StatusUnprocessableEntity, "invalid_page")
+
+	x.do("POST", "/api/v1/items/"+kept.String()+"/restore", x.token, nil).wantProblem(t, http.StatusConflict, "not_in_trash")
+	if r := x.do("POST", "/api/v1/items/"+junk.String()+"/restore", x.token, nil); r.Code != http.StatusNoContent || x.gtd.items[junk].List != gtd.ListInbox {
+		t.Fatalf("restore = %d, list %s", r.Code, x.gtd.items[junk].List)
+	}
+
+	x.do("DELETE", "/api/v1/items/"+kept.String(), x.token, nil).wantProblem(t, http.StatusConflict, "not_in_trash")
+	x.gtd.items[junk] = gtd.Item{ID: junk, List: gtd.ListTrash, Content: "junk"}
+	if r := x.do("DELETE", "/api/v1/items/"+junk.String(), x.token, nil); r.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d %s", r.Code, r.Body)
+	}
+	if _, ok := x.gtd.items[junk]; ok {
+		t.Fatal("the item was not deleted")
+	}
 }
 
 func TestSetText(t *testing.T) {

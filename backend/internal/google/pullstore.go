@@ -266,7 +266,7 @@ func dropMissing(ctx context.Context, tx pgx.Tx, b PullBatch) (bool, error) {
 		return tag.RowsAffected() > 0, nil
 	}
 	rows, err := tx.Query(ctx, `
-		UPDATE items SET list = 'trash', updated_at = now()
+		UPDATE items SET list = 'trash', trashed_at = now(), updated_at = now()
 		WHERE`+pullable+` AND due_at >= $4 AND due_at < $5 AND google_event_id <> ALL($6)
 		RETURNING id`,
 		b.UserID, b.Calendar, b.FetchedAt, b.From, b.To, ids)
