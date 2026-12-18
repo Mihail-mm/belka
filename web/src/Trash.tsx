@@ -1,83 +1,110 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, type Card } from "./api";
-import { formatDay } from "./dates";
+import type { Shown } from "./Board";
+import { CardDialog } from "./CardDialog";
+import { CardView } from "./CardView";
 import { useEnv } from "./env";
 
 interface Props {
+  tagOptions: string[];
+  propertyOptions: Record<string, string[]>;
   onClose: () => void;
   onRestored: () => void;
   onError: (err: unknown) => void;
 }
 
-// Trash lists the trashed cards, the latest first: each can go back to the Inbox
-// or be deleted for good.
-export function Trash({ onClose, onRestored, onError }: Props) {
+// Trash shows the trashed cards, the latest first, as cards of the board: a card
+// opens, and from there goes back to the Inbox or is deleted for good.
+export function Trash({ tagOptions, propertyOptions, onClose, onRestored, onError }: Props) {
   const { t } = useEnv();
   const [cards, setCards] = useState<Card[] | null>(null);
   const [more, setMore] = useState(false);
-  const [page, setPage] = useState(0);
+  const [pages, setPages] = useState(1);
+  const [opened, setOpened] = useState<Shown | null>(null);
+
+  // Every shown page is loaded again, so an edited card shows its changes.
+  const load = useCallback(async () => {
+    const loaded: Card[] = [];
+    let hasMore = false;
+    for (let page = 0; page < pages; page++) {
+      const r = await api.trash(page);
+      loaded.push(...r.cards);
+      hasMore = r.more;
+    }
+    setCards(loaded);
+    setMore(hasMore);
+  }, [pages]);
 
   useEffect(() => {
-    api.trash(page).then((r) => {
-      setCards((cs) => (page === 0 ? r.cards : [...(cs ?? []), ...r.cards]));
-      setMore(r.more);
-    }, onError);
-  }, [page, onError]);
+    load().catch(onError);
+  }, [load, onError]);
 
-  const drop = (id: string) => setCards((cs) => cs && cs.filter((c) => c.id !== id));
+  const leave = (id: string) => {
+    setOpened(null);
+    setCards((cs) => cs && cs.filter((c) => c.id !== id));
+  };
   const restore = (id: string) =>
     api.restore(id).then(() => {
-      drop(id);
+      leave(id);
       onRestored();
     }, onError);
-  const remove = (id: string) => api.deleteForever(id).then(() => drop(id), onError);
+  const remove = (id: string) => api.deleteForever(id).then(() => leave(id), onError);
 
+  // The card dialog is a sibling, not a child: a click on its backdrop closes only it.
   return (
-    <div className="backdrop" onClick={onClose}>
-      <div className="dialog trash" onClick={(e) => e.stopPropagation()}>
-        <button className="close" onClick={onClose} aria-label={t.close}>
-          ×
-        </button>
-        <h2>🗑 {t.trash}</h2>
-        {cards?.length === 0 && <p className="muted">{t.trashEmpty}</p>}
-        {cards?.map((c) => (
-          <TrashedCard key={c.id} card={c} onRestore={() => restore(c.id)} onDelete={() => remove(c.id)} />
-        ))}
-        {more && <button onClick={() => setPage((p) => p + 1)}>{t.showMore}</button>}
+    <>
+      <div className="backdrop" onClick={onClose}>
+        <div className="dialog trash" onClick={(e) => e.stopPropagation()}>
+          <button className="close" onClick={onClose} aria-label={t.close}>
+            ×
+          </button>
+          <h2>🗑 {t.trash}</h2>
+          {cards?.length === 0 && <p className="muted">{t.trashEmpty}</p>}
+          <div className="trash-cards">
+            {cards?.map((card) => (
+              <CardView key={card.id} placed={{ card, list: "trash" }} onOpen={setOpened} />
+            ))}
+          </div>
+          {more && <button onClick={() => setPages((p) => p + 1)}>{t.showMore}</button>}
+        </div>
       </div>
-    </div>
+      {opened && (
+        <CardDialog
+          placed={opened}
+          tagOptions={tagOptions}
+          propertyOptions={propertyOptions}
+          actions={<TrashActions onRestore={() => restore(opened.card.id)} onDelete={() => remove(opened.card.id)} />}
+          onClose={() => {
+            setOpened(null);
+            load().catch(onError);
+          }}
+          onError={onError}
+        />
+      )}
+    </>
   );
 }
 
-function TrashedCard({ card, onRestore, onDelete }: { card: Card; onRestore: () => void; onDelete: () => void }) {
-  const { t, locale, tz } = useEnv();
+function TrashActions({ onRestore, onDelete }: { onRestore: () => void; onDelete: () => void }) {
+  const { t } = useEnv();
   const [confirming, setConfirming] = useState(false);
-  return (
-    <article className="trashed">
-      <div className="trashed-text">
-        <span>{card.content || "…"}</span>
-        {card.trashed_at && <span className="muted">{formatDay(new Date(card.trashed_at), locale, tz, new Date())}</span>}
+  if (confirming) {
+    return (
+      <div className="move-to">
+        <span>{t.deleteForeverQuestion}</span>
+        <button className="danger" onClick={onDelete}>
+          ✕ {t.deleteForever}
+        </button>
+        <button onClick={() => setConfirming(false)}>{t.cancel}</button>
       </div>
-      {confirming ? (
-        <span className="trashed-actions">
-          {t.deleteForeverQuestion}
-          <button className="link danger" onClick={onDelete}>
-            {t.yes}
-          </button>
-          <button className="link" onClick={() => setConfirming(false)}>
-            {t.cancel}
-          </button>
-        </span>
-      ) : (
-        <span className="trashed-actions">
-          <button className="link" onClick={onRestore}>
-            ↩ {t.restore}
-          </button>
-          <button className="link" onClick={() => setConfirming(true)}>
-            ✕ {t.deleteForever}
-          </button>
-        </span>
-      )}
-    </article>
+    );
+  }
+  return (
+    <div className="move-to">
+      <button className="primary" onClick={onRestore}>
+        ↩ {t.restore}
+      </button>
+      <button onClick={() => setConfirming(true)}>✕ {t.deleteForever}</button>
+    </div>
   );
 }

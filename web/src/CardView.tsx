@@ -1,22 +1,22 @@
 import { useDraggable } from "@dnd-kit/core";
-import type { Placed } from "./Board";
+import type { Shown } from "./Board";
 import { dayPassed, formatDay, formatDue, isOverdue } from "./dates";
 import { useEnv } from "./env";
 
-interface Props {
-  placed: Placed;
-  onOpen?: (placed: Placed) => void;
-  onComplete?: (placed: Placed) => void;
+interface Props<P extends Shown> {
+  placed: P;
+  onOpen?: (placed: P) => void;
+  onComplete?: (placed: P) => void;
   overlay?: boolean; // the copy that follows the pointer while dragging
 }
 
-export function CardView({ placed, onOpen, onComplete, overlay }: Props) {
+export function CardView<P extends Shown>({ placed, onOpen, onComplete, overlay }: Props<P>) {
   const { card } = placed;
   const { t } = useEnv();
   const { setNodeRef, attributes, listeners, isDragging } = useDraggable({
     id: card.id,
     data: placed,
-    disabled: card.read_only || overlay,
+    disabled: card.read_only || overlay || placed.list === "trash",
   });
   const now = new Date();
   const cover = card.cover && (card.cover.kind === "photo" ? card.cover.url : card.cover.thumb_url);
@@ -74,8 +74,11 @@ export function CardView({ placed, onOpen, onComplete, overlay }: Props) {
   );
 }
 
-function Meta({ placed: { card, list }, now }: { placed: Placed; now: Date }) {
+function Meta({ placed: { card, list }, now }: { placed: Shown; now: Date }) {
   const { t, locale, tz } = useEnv();
+  if (list === "trash" && card.trashed_at) {
+    return <div className="meta">🗑 {formatDay(new Date(card.trashed_at), locale, tz, now)}</div>;
+  }
   if (list === "calendar" && card.due_at) {
     return (
       <div className={`meta ${isOverdue(card, tz, now) ? "warn" : ""}`}>

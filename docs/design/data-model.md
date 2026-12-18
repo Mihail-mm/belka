@@ -123,7 +123,7 @@ erDiagram
 | # | GTD list | Storage |
 |---|----------|---------|
 | 1 | Inbox | `items.list = 'inbox'` |
-| 2 | Trash | `items.list = 'trash'` (`/trash` and the board's trash: back to the Inbox or deleted for good, by hand only; the latest trashed first by `updated_at`) |
+| 2 | Trash | `items.list = 'trash'` (`/trash` and the board's trash: back to the Inbox or deleted for good, by hand only; the latest trashed first by `trashed_at`, set whenever an item goes to the trash and cleared when it is restored, 00018) |
 | 3 | Notes | `items.list = 'notes'` |
 | 4 | Waiting | `items.list = 'waiting'` + `waiting_for`, `waiting_since`, `waiting_expected_at` |
 | 5 | Calendar | `items.list = 'calendar'` + `due_at`, `due_all_day` |
@@ -199,6 +199,7 @@ CREATE TABLE items (
                         CHECK (list IN ('inbox', 'trash', 'notes', 'waiting', 'calendar', 'someday', 'next')),
     content             text NOT NULL DEFAULT '',
     description         text,                 -- the user's own details beside the title (00017)
+    trashed_at          timestamptz,          -- set exactly while list = 'trash' (00018)
     source              text NOT NULL CHECK (source IN ('text', 'voice')),
     voice_file_id       text,
     transcription       text NOT NULL DEFAULT 'none'

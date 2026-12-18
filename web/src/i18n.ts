@@ -56,6 +56,7 @@ const ru = {
     location: "Место",
     description: "Описание",
     googleDescription: "Описание в Google",
+    trashedAt: "В корзине с",
   },
   filters: {
     title: "Фильтры",
@@ -183,6 +184,7 @@ const en: Strings = {
     location: "Place",
     description: "Description",
     googleDescription: "Description in Google",
+    trashedAt: "In the trash since",
   },
   filters: {
     title: "Filters",

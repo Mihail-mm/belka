@@ -730,26 +730,17 @@ input.invalid {
   padding: 5px 10px;
 }
 
-.trashed {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 6px 12px;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
+.dialog.trash {
+  width: min(960px, 100%);
 }
 
-.trashed-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  overflow-wrap: anywhere;
+.trash-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  align-items: start;
 }
 
-.trashed-actions {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
+.move-to button.danger {
+  color: var(--warn);
 }

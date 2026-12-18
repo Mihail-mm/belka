@@ -32,7 +32,7 @@ type Entry struct {
 	WaitingSince time.Time // waiting
 	// WaitingExpectedAt is the local midnight of the day the answer is expected; zero if none.
 	WaitingExpectedAt time.Time
-	TrashedAt         time.Time // trash: when it was put there (its last change)
+	TrashedAt         time.Time // trash: when it was put there
 }
 
 // listOrder is how each browsable list is sorted.
@@ -43,7 +43,7 @@ var listOrder = map[List]string{
 	ListWaiting:  `i.created_at, i.id`,
 	ListSomeday:  `i.created_at, i.id`,
 	ListNotes:    `i.created_at, i.id`,
-	ListTrash:    `i.updated_at DESC, i.id DESC`,
+	ListTrash:    `i.trashed_at DESC, i.id DESC`,
 }
 
 // ListPage returns page (from 0) of the open items in list, size per page,
@@ -76,7 +76,7 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 		       coalesce(i.google_location, ''), m.kind, m.file_id, coalesce(m.thumb_file_id, ''),
 		       (SELECT count(*) FROM item_comments WHERE item_id = i.id),
 		       coalesce((SELECT array_agg(tag ORDER BY tag) FROM item_tags WHERE item_id = i.id), '{}'),
-		       coalesce(i.waiting_for, ''), i.waiting_since, i.waiting_expected_at, i.updated_at
+		       coalesce(i.waiting_for, ''), i.waiting_since, i.waiting_expected_at, i.trashed_at
 		FROM items i
 		LEFT JOIN contexts c ON c.id = i.context_id
 		LEFT JOIN projects p ON p.id = i.project_id
@@ -97,11 +97,12 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 		var (
 			e                      Entry
 			due, waiting, expected *time.Time
+			trashed                *time.Time
 			coverKind, coverFile   *string
 			coverThumb             string
 		)
 		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.ReadOnly, &e.MeetingURL,
-			&e.Location, &coverKind, &coverFile, &coverThumb, &e.Comments, &e.Tags, &e.WaitingFor, &waiting, &expected, &e.TrashedAt)
+			&e.Location, &coverKind, &coverFile, &coverThumb, &e.Comments, &e.Tags, &e.WaitingFor, &waiting, &expected, &trashed)
 		if coverKind != nil {
 			e.Cover = &Media{Kind: *coverKind, FileID: *coverFile, ThumbFileID: coverThumb}
 		}
@@ -113,6 +114,9 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 		}
 		if expected != nil {
 			e.WaitingExpectedAt = *expected
+		}
+		if trashed != nil {
+			e.TrashedAt = *trashed
 		}
 		return e, err
 	})

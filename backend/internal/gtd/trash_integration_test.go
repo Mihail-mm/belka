@@ -19,7 +19,7 @@ func TestTrash(t *testing.T) {
 
 	older := clarified(t, s, user, "old junk", Trash{})
 	newer := clarified(t, s, user, "new junk", Trash{})
-	if _, err := pool.Exec(ctx, `UPDATE items SET updated_at = updated_at - interval '1 day' WHERE id = $1`, older); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE items SET trashed_at = trashed_at - interval '1 day' WHERE id = $1`, older); err != nil {
 		t.Fatal(err)
 	}
 	kept := capture(t, s, user, "still in the inbox")
@@ -39,6 +39,15 @@ func TestTrash(t *testing.T) {
 	}
 	if it, err := s.Item(ctx, user, newer); err != nil || it.List != ListInbox {
 		t.Fatalf("restored item = %+v, %v", it, err)
+	}
+	// Editing a trashed item does not move it in the trash.
+	if err := s.SetText(ctx, user, older, "old junk", "why it went"); err != nil {
+		t.Fatal(err)
+	}
+	clarified(t, s, user, "newest junk", Trash{})
+	trashed, _, err = s.ListPage(ctx, user, ListTrash, 0, 10)
+	if err != nil || !slices.Equal(contents(trashed), []string{"newest junk", "old junk"}) {
+		t.Fatalf("trash after an edit = %v, %v", contents(trashed), err)
 	}
 
 	if _, err := s.AddComment(ctx, user, older, "why"); err != nil {

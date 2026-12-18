@@ -10,7 +10,7 @@ import {
 } from "@dnd-kit/core";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, type Board, type Card, type Decision, type ListName } from "./api";
-import { CardDialog } from "./CardDialog";
+import { CardDialog, MoveActions } from "./CardDialog";
 import { Trash } from "./Trash";
 import { CardView } from "./CardView";
 import { FilterBar } from "./FilterBar";
@@ -24,6 +24,12 @@ import { columns, completedByMove, directDecision, needsAnswers, type Column } f
 export interface Placed {
   card: Card;
   list: ListName;
+}
+
+// Shown is a card on the board or in the trash.
+export interface Shown {
+  card: Card;
+  list: ListName | "trash";
 }
 
 export function BoardView({ googleCalendar, onSignedOut }: { googleCalendar: boolean; onSignedOut: () => void }) {
@@ -147,7 +153,15 @@ export function BoardView({ googleCalendar, onSignedOut }: { googleCalendar: boo
         {dragged && <TrashZone />}
         <DragOverlay dropAnimation={null}>{dragged && <CardView placed={dragged} overlay />}</DragOverlay>
       </DndContext>
-      {showTrash && <Trash onClose={() => setShowTrash(false)} onRestored={() => void reload()} onError={report} />}
+      {showTrash && board && (
+        <Trash
+          tagOptions={board.tags}
+          propertyOptions={board.properties}
+          onClose={() => setShowTrash(false)}
+          onRestored={() => void reload()}
+          onError={report}
+        />
+      )}
       {opened && board && (
         <CardDialog
           placed={opened}
@@ -157,14 +171,19 @@ export function BoardView({ googleCalendar, onSignedOut }: { googleCalendar: boo
             setOpened(null);
             void reload(); // the comments may have changed
           }}
-          onMove={(target) => {
-            setOpened(null);
-            moveTo(opened, target);
-          }}
-          onComplete={() => {
-            setOpened(null);
-            void complete(opened);
-          }}
+          actions={
+            <MoveActions
+              placed={opened}
+              onMove={(target) => {
+                setOpened(null);
+                moveTo(opened, target);
+              }}
+              onComplete={() => {
+                setOpened(null);
+                void complete(opened);
+              }}
+            />
+          }
           onError={report}
         />
       )}
