@@ -18,8 +18,9 @@ import (
 const agendaSize = 15
 
 // agenda renders the morning agenda (today's calendar, overdue items, answers expected
-// by today) or the evening one (what was done today, tomorrow's calendar). Calendar
-// entries are numbered across the message, and each video call gets a "🎥 N" link.
+// by today, a button to plan the day) or the evening one (the plan against what was
+// done, the time spent, tomorrow's calendar). Calendar entries are numbered across the
+// message, and each video call gets a "🎥 N" link.
 func (h *Handlers) agenda(ctx context.Context, telegramID int64, kind string) (Reply, error) {
 	u, ok, err := h.user(ctx, telegramID)
 	if err != nil {
@@ -33,30 +34,33 @@ func (h *Handlers) agenda(ctx context.Context, telegramID int64, kind string) (R
 		return Reply{}, fmt.Errorf("load timezone %q: %w", u.Timezone, err)
 	}
 	now := h.now()
-	l := now.In(loc)
-	today := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, loc)
 	a := agendaWriter{u: u, now: now, loc: loc}
+	day := gtd.LocalDay(now, loc)
 	switch kind {
 	case rituals.KindMorning:
-		err = h.morningAgenda(ctx, &a, today)
+		err = h.morningAgenda(ctx, &a, day)
 	case rituals.KindEvening:
-		err = h.eveningAgenda(ctx, &a, today)
+		err = h.eveningAgenda(ctx, &a, day)
 	default:
 		err = fmt.Errorf("not an agenda: %q", kind)
 	}
 	if err != nil {
 		return Reply{}, err
 	}
-	return Reply{Text: strings.TrimSpace(a.text.String()), Keyboard: h.withBoard(buttonRows(a.calls), u.Locale)}, nil
+	keyboard := buttonRows(a.calls)
+	if a.action != nil {
+		keyboard = append(keyboard, []Button{*a.action})
+	}
+	return Reply{Text: strings.TrimSpace(a.text.String()), Keyboard: h.withBoard(keyboard, u.Locale)}, nil
 }
 
-func (h *Handlers) morningAgenda(ctx context.Context, a *agendaWriter, today time.Time) error {
-	tomorrow := today.AddDate(0, 0, 1)
+func (h *Handlers) morningAgenda(ctx context.Context, a *agendaWriter, day gtd.Day) error {
+	today, tomorrow := day.From, day.To
 	calendar, more, err := h.dueBetween(ctx, a.u, gtd.ListCalendar, today, tomorrow)
 	if err != nil {
 		return err
 	}
-	a.title(fmt.Sprintf(i18n.T(a.u.Locale, i18n.AgendaMorning), a.day(today)))
+	a.title(fmt.Sprintf(i18n.T(a.u.Locale, i18n.AgendaMorning), dayName(a.u.Locale, today)))
 	a.calendar(calendar, more, i18n.AgendaNothingToday)
 
 	overdue, more, err := h.dueBetween(ctx, a.u, gtd.ListCalendar, time.Time{}, today)
@@ -81,32 +85,107 @@ func (h *Handlers) morningAgenda(ctx context.Context, a *agendaWriter, today tim
 		}
 		a.more(more)
 	}
+	a.action = &Button{Text: i18n.T(a.u.Locale, i18n.PlanMorningButton), Data: todayPrefix + "P"}
 	return nil
 }
 
-func (h *Handlers) eveningAgenda(ctx context.Context, a *agendaWriter, today time.Time) error {
-	tomorrow := today.AddDate(0, 0, 1)
-	done, err := h.gtd.CompletedBetween(ctx, a.u.ID, today, tomorrow)
-	if err != nil {
+func (h *Handlers) eveningAgenda(ctx context.Context, a *agendaWriter, day gtd.Day) error {
+	a.title(i18n.T(a.u.Locale, i18n.AgendaEvening))
+	if err := h.planReview(ctx, a, day); err != nil {
 		return err
 	}
-	a.title(i18n.T(a.u.Locale, i18n.AgendaEvening))
-	if len(done) == 0 {
-		a.line(i18n.T(a.u.Locale, i18n.AgendaNothingDone))
-	} else {
-		a.line(fmt.Sprintf(i18n.T(a.u.Locale, i18n.AgendaDone), len(done)))
-		for _, content := range done[:min(len(done), agendaSize)] {
-			a.line("• " + shorten(content, maxListedContent))
-		}
-		a.more(len(done) > agendaSize)
+	if err := h.doneReview(ctx, a, day); err != nil {
+		return err
+	}
+	if err := h.timeReview(ctx, a, day); err != nil {
+		return err
 	}
 
-	calendar, more, err := h.dueBetween(ctx, a.u, gtd.ListCalendar, tomorrow, tomorrow.AddDate(0, 0, 1))
+	tomorrow := day.To
+	calendar, more, err := h.dueBetween(ctx, a.u, gtd.ListCalendar, tomorrow, gtd.LocalDay(tomorrow, a.loc).To)
 	if err != nil {
 		return err
 	}
-	a.title(fmt.Sprintf(i18n.T(a.u.Locale, i18n.AgendaTomorrow), a.day(tomorrow)))
+	a.title(fmt.Sprintf(i18n.T(a.u.Locale, i18n.AgendaTomorrow), dayName(a.u.Locale, tomorrow)))
 	a.calendar(calendar, more, i18n.AgendaNothingTomorrow)
+	return nil
+}
+
+// planReview is "📋 Plan: 2 of 4 done" and the planned items not done. Events of the
+// main Google calendar are not counted: there is nothing to complete about them.
+func (h *Handlers) planReview(ctx context.Context, a *agendaWriter, day gtd.Day) error {
+	plan, err := h.gtd.DayPlan(ctx, a.u.ID, day, a.now)
+	if err != nil {
+		return err
+	}
+	plan = slices.DeleteFunc(plan, func(it gtd.PlanItem) bool { return it.ReadOnly })
+	if len(plan) == 0 {
+		return nil
+	}
+	done := 0
+	for _, it := range plan {
+		if it.Done {
+			done++
+		}
+	}
+	a.line(fmt.Sprintf(i18n.T(a.u.Locale, i18n.AgendaPlanDone), done, len(plan)))
+	for _, it := range plan {
+		if !it.Done {
+			a.line(planLine(a.u.Locale, it, a.loc))
+		}
+	}
+	a.text.WriteString("\n")
+	return nil
+}
+
+// doneReview lists what was done today with the time spent on each; if some has no
+// time, the agenda offers to log it.
+func (h *Handlers) doneReview(ctx context.Context, a *agendaWriter, day gtd.Day) error {
+	done, err := h.gtd.DoneOn(ctx, a.u.ID, day)
+	if err != nil {
+		return err
+	}
+	if len(done) == 0 {
+		a.line(i18n.T(a.u.Locale, i18n.AgendaNothingDone))
+		return nil
+	}
+	a.line(fmt.Sprintf(i18n.T(a.u.Locale, i18n.AgendaDone), len(done)))
+	unlogged := false
+	for i, d := range done {
+		unlogged = unlogged || d.Spent == 0
+		if i >= agendaSize {
+			continue
+		}
+		line := "• " + shorten(d.Content, maxListedContent)
+		if d.Spent > 0 {
+			line += " · " + formatSpent(a.u.Locale, d.Spent)
+		}
+		a.line(line)
+	}
+	a.more(len(done) > agendaSize)
+	if unlogged {
+		a.action = &Button{Text: i18n.T(a.u.Locale, i18n.LogTimeButton), Data: todayPrefix + "L"}
+	}
+	return nil
+}
+
+// timeReview is the time logged today and the timer left running, if any.
+func (h *Handlers) timeReview(ctx context.Context, a *agendaWriter, day gtd.Day) error {
+	total, err := h.gtd.TimeOn(ctx, a.u.ID, day, a.now)
+	if err != nil {
+		return err
+	}
+	if total > 0 {
+		a.line(fmt.Sprintf(i18n.T(a.u.Locale, i18n.AgendaTime), formatSpent(a.u.Locale, total)))
+	}
+	timer, running, err := h.gtd.RunningTimer(ctx, a.u.ID)
+	if err != nil {
+		return err
+	}
+	if running {
+		a.line(fmt.Sprintf(i18n.T(a.u.Locale, i18n.AgendaTimerRunning),
+			shorten(timer.Content, maxListedContent), timer.StartedAt.In(a.loc).Format("15:04")))
+	}
 	return nil
 }
 
@@ -118,12 +197,13 @@ func (h *Handlers) dueBetween(ctx context.Context, u identity.User, list gtd.Lis
 
 // agendaWriter builds an agenda message and the links to its calls.
 type agendaWriter struct {
-	u     identity.User
-	now   time.Time
-	loc   *time.Location
-	text  strings.Builder
-	n     int // calendar entries numbered so far
-	calls []Button
+	u      identity.User
+	now    time.Time
+	loc    *time.Location
+	text   strings.Builder
+	n      int // calendar entries numbered so far
+	calls  []Button
+	action *Button // under the calls: plan the day (morning) or log time (evening)
 }
 
 func (a *agendaWriter) title(s string) { a.text.WriteString("\n\n" + s) }
@@ -134,11 +214,6 @@ func (a *agendaWriter) more(more bool) {
 	if more {
 		a.line("…")
 	}
-}
-
-// day is "Thu 17.12".
-func (a *agendaWriter) day(d time.Time) string {
-	return i18n.WeekdaysShort[a.u.Locale][d.Weekday()] + " " + d.Format("02.01")
 }
 
 // calendar lists calendar entries, or empty if there are none (and empty is set).

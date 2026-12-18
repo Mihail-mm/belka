@@ -124,7 +124,8 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 }
 
 // Complete marks an open next action, waiting-for or calendar item as done
-// and cancels its pending reminders; a calendar item is marked for a push to Google.
+// and cancels its pending reminders and stops its running timer; a calendar item is
+// marked for a push to Google.
 // Returns ErrNotOpen if there is no such open item. An event of the user's main
 // Google calendar is read-only and cannot be completed.
 func (s *Service) Complete(ctx context.Context, userID, itemID uuid.UUID) error {
@@ -145,6 +146,9 @@ func (s *Service) Complete(ctx context.Context, userID, itemID uuid.UUID) error 
 			`DELETE FROM reminders WHERE item_id = $1 AND user_id = $2 AND sent_at IS NULL`, itemID, userID,
 		); err != nil {
 			return fmt.Errorf("cancel reminders: %w", err)
+		}
+		if _, err := tx.Exec(ctx, stopTimerSQL+` AND item_id = $2`, userID, itemID); err != nil {
+			return fmt.Errorf("stop timer: %w", err)
 		}
 		return nil
 	})
@@ -188,20 +192,4 @@ func (s *Service) ActiveProjects(ctx context.Context, userID uuid.UUID, page, si
 		return projects[:size], true, nil
 	}
 	return projects, false, nil
-}
-
-// CompletedBetween returns what the user completed in [from, to), in that order.
-func (s *Service) CompletedBetween(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT content FROM items
-		WHERE user_id = $1 AND completed_at >= $2 AND completed_at < $3
-		ORDER BY completed_at, id`, userID, from, to)
-	if err != nil {
-		return nil, fmt.Errorf("completed items: %w", err)
-	}
-	done, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("completed items: %w", err)
-	}
-	return done, nil
 }

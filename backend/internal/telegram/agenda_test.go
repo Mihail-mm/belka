@@ -58,7 +58,7 @@ func TestMorningAgendaEmpty(t *testing.T) {
 	x := newHarness(t)
 	x.registered()
 	r := x.agenda(rituals.KindMorning)
-	if r.Text != "☀️ Good morning! Today, Su 06.12:\nNothing in the calendar today." || len(r.Keyboard) != 0 {
+	if r.Text != "☀️ Good morning! Today, Su 06.12:\nNothing in the calendar today." || buttonData(r, "📝 Choose today's tasks") != "td:P" {
 		t.Fatalf("reply = %+v", r)
 	}
 }

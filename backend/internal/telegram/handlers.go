@@ -38,7 +38,14 @@ type GTD interface {
 	Clarify(ctx context.Context, userID, itemID uuid.UUID, d gtd.Decision) error
 	ListPage(ctx context.Context, userID uuid.UUID, list gtd.List, page, size int) ([]gtd.Entry, bool, error)
 	FilteredPage(ctx context.Context, userID uuid.UUID, list gtd.List, f gtd.Filter, size int) ([]gtd.Entry, bool, error)
-	CompletedBetween(ctx context.Context, userID uuid.UUID, from, to time.Time) ([]string, error)
+	DayPlan(ctx context.Context, userID uuid.UUID, day gtd.Day, now time.Time) ([]gtd.PlanItem, error)
+	TogglePlan(ctx context.Context, userID, itemID uuid.UUID, day gtd.Day) (bool, error)
+	StartTimer(ctx context.Context, userID, itemID uuid.UUID, day gtd.Day) error
+	StopTimer(ctx context.Context, userID uuid.UUID) (bool, error)
+	RunningTimer(ctx context.Context, userID uuid.UUID) (gtd.Timer, bool, error)
+	LogTime(ctx context.Context, userID, itemID uuid.UUID, day gtd.Day, spent time.Duration) error
+	DoneOn(ctx context.Context, userID uuid.UUID, day gtd.Day) ([]gtd.DoneItem, error)
+	TimeOn(ctx context.Context, userID uuid.UUID, day gtd.Day, now time.Time) (time.Duration, error)
 	Complete(ctx context.Context, userID, itemID uuid.UUID) error
 	ActiveProjects(ctx context.Context, userID uuid.UUID, page, size int) ([]gtd.ProjectSummary, bool, error)
 	Context(ctx context.Context, userID, contextID uuid.UUID) (gtd.Context, error)
@@ -350,6 +357,8 @@ func (h *Handlers) Callback(ctx context.Context, telegramID int64, data string) 
 		return h.complete(ctx, u, data)
 	case strings.HasPrefix(data, showMediaPrefix):
 		return h.showMedia(ctx, u, data)
+	case strings.HasPrefix(data, todayPrefix):
+		return h.today(ctx, u, data)
 	case strings.HasPrefix(data, syncPrefix):
 		return h.syncCalendar(ctx, u, data)
 	case strings.HasPrefix(data, contextsPrefix):

@@ -163,6 +163,30 @@ const (
 	AgendaTomorrow        Key = "agenda_tomorrow" // format: day
 	AgendaNothingTomorrow Key = "agenda_nothing_tomorrow"
 	AgendaAllDay          Key = "agenda_all_day"
+	AgendaPlanDone        Key = "agenda_plan_done"     // format: done, planned
+	AgendaTime            Key = "agenda_time"          // format: duration
+	AgendaTimerRunning    Key = "agenda_timer_running" // format: content, start time
+
+	// The day plan and the time log (/today).
+	TodayTitle        Key = "today_title" // format: day
+	TodayEmpty        Key = "today_empty"
+	TodayRunning      Key = "today_running" // format: content, duration
+	TodayTotal        Key = "today_total"   // format: duration
+	TimerStopped      Key = "timer_stopped" // format: content, duration
+	StopButton        Key = "stop_button"
+	PlanButton        Key = "plan_button"
+	PlanMorningButton Key = "plan_morning_button"
+	PlanPick          Key = "plan_pick"
+	PlanNoNext        Key = "plan_no_next"
+	PlanReady         Key = "plan_ready"
+	LogTimeButton     Key = "log_time_button"
+	AskSpent          Key = "ask_spent" // format: content
+	SkipButton        Key = "skip_button"
+	EnoughButton      Key = "enough_button"
+	TimeLogged        Key = "time_logged"         // format: duration of the day
+	SpentMinutes      Key = "spent_minutes"       // format: minutes
+	SpentHours        Key = "spent_hours"         // format: hours
+	SpentHoursMinutes Key = "spent_hours_minutes" // format: hours, minutes
 
 	// Weekly review.
 	CmdReview          Key = "cmd_review"
@@ -218,6 +242,7 @@ const (
 	CmdCancel Key = "cmd_cancel"
 	CmdHelp   Key = "cmd_help"
 	CmdBoard  Key = "cmd_board"
+	CmdToday  Key = "cmd_today"
 	Help      Key = "help"
 
 	// The web board.
@@ -410,51 +435,76 @@ var catalog = map[Locale]map[Key]string{
 		AgendaTomorrow:        "📅 Завтра, %s:",
 		AgendaNothingTomorrow: "На завтра в календаре ничего нет.",
 		AgendaAllDay:          "весь день",
-		ProcessButton:         "Разобрать",
-		WeeklyNudge:           "🔍 Пора сделать еженедельный обзор.",
-		CmdReview:             "Еженедельный обзор",
-		ReviewHeader:          "🔍 Обзор · шаг %d из %d · %s",
-		ReviewPosition:        "(%d из %d)",
-		ReviewLast:            "Прошлый обзор: %s.",
-		ReviewFirst:           "Это ваш первый обзор.",
-		ReviewInbox:           "Во входящих: %d. Разберите их, чтобы в голове ничего не висело.",
-		ReviewInboxEmpty:      "Входящие пусты ✓",
-		ReviewCalendar:        "Ближайшие две недели и просроченное. Нужно к чему-то подготовиться?",
-		ReviewCalendarNone:    "В ближайшие две недели ничего нет.",
-		ReviewWaiting:         "Ответ получен или пора напомнить?",
-		ReviewSteps:           "Следующих действий: %d.",
-		ReviewStuck:           "⚠ Нет следующего действия — проект стоит на месте.",
-		ReviewSomeday:         "Пора взяться?",
-		ReviewDone:            "✓ Обзор завершён. Хорошей недели!",
-		ReviewDoneInbox:       "Во входящих осталось: %d — разберите их: /inbox",
-		AskProjectStep:        "Какой следующий шаг в этом проекте? Одно конкретное действие.",
-		StepAdded:             "✓ Шаг добавлен: «%s»",
-		ProjectDone:           "✓ Проект завершён",
-		ProjectHasOpen:        "У проекта есть незавершённые шаги — сначала выполните их.",
-		StartReviewButton:     "Начать обзор",
-		NextButton:            "Дальше →",
-		SkipStepButton:        "Пропустить шаг ⇥",
-		ReceivedButton:        "✓ Получено",
-		KeepWaitingButton:     "Ждать дальше →",
-		AddStepButton:         "➕ Следующий шаг",
-		ProjectDoneButton:     "✓ Проект завершён",
-		StartButton:           "▶ В работу",
-		TrashButton:           "🗑 Удалить",
-		KeepButton:            "Оставить →",
-		CmdInbox:              "Разобрать входящие",
-		CmdCancel:             "Остановить разбор",
-		CmdHelp:               "Как пользоваться",
-		CmdBoard:              "Доска со всеми списками",
-		OpenBoard:             "📋 Открыть доску",
-		BoardText:             "Все списки на одной доске: карточки с фото и видео, комментарии, теги, перетаскивание между списками.",
-		BoardOff:              "Доска пока не подключена.",
-		BotDescription:        "Белка — личный помощник по методу GTD. Пишите или надиктовывайте всё, что приходит в голову, — я сохраню это во «Входящие». Потом помогу разобрать: следующие действия по контекстам, проекты, ожидание, календарь с напоминаниями и еженедельный обзор. Нажмите «Старт», чтобы начать.",
-		BotShortDescription:   "Личный GTD-помощник: записывайте мысли текстом или голосом, разбирайте их по спискам и ничего не забывайте.",
+		AgendaPlanDone:        "📋 План: сделано %d из %d",
+		AgendaTime:            "⏱ Время за день: %s",
+		AgendaTimerRunning:    "⏱ Таймер всё ещё идёт: %s (с %s). Остановите его в /today.",
+
+		TodayTitle:          "📋 Сегодня, %s",
+		TodayEmpty:          "В плане пока ничего нет. Нажмите «📝 Выбрать дела», чтобы взять следующие действия на сегодня.",
+		TodayRunning:        "⏱ Идёт: %s — %s",
+		TodayTotal:          "⏱ За день: %s",
+		TimerStopped:        "⏹ Записано: %s — %s",
+		StopButton:          "⏹ Стоп",
+		PlanButton:          "📝 Выбрать дела",
+		PlanMorningButton:   "📝 Выбрать дела на сегодня",
+		PlanPick:            "📝 Что сделаете сегодня? Отметьте дела кнопками.",
+		PlanNoNext:          "Следующих действий нет — сначала разберите входящие: /inbox.",
+		PlanReady:           "Готово →",
+		LogTimeButton:       "⏱ Записать время",
+		AskSpent:            "⏱ Сколько времени заняло «%s»?",
+		SkipButton:          "Пропустить",
+		EnoughButton:        "Хватит",
+		TimeLogged:          "✓ Время записано. За день: %s.",
+		SpentMinutes:        "%d мин",
+		SpentHours:          "%d ч",
+		SpentHoursMinutes:   "%d ч %d мин",
+		ProcessButton:       "Разобрать",
+		WeeklyNudge:         "🔍 Пора сделать еженедельный обзор.",
+		CmdReview:           "Еженедельный обзор",
+		ReviewHeader:        "🔍 Обзор · шаг %d из %d · %s",
+		ReviewPosition:      "(%d из %d)",
+		ReviewLast:          "Прошлый обзор: %s.",
+		ReviewFirst:         "Это ваш первый обзор.",
+		ReviewInbox:         "Во входящих: %d. Разберите их, чтобы в голове ничего не висело.",
+		ReviewInboxEmpty:    "Входящие пусты ✓",
+		ReviewCalendar:      "Ближайшие две недели и просроченное. Нужно к чему-то подготовиться?",
+		ReviewCalendarNone:  "В ближайшие две недели ничего нет.",
+		ReviewWaiting:       "Ответ получен или пора напомнить?",
+		ReviewSteps:         "Следующих действий: %d.",
+		ReviewStuck:         "⚠ Нет следующего действия — проект стоит на месте.",
+		ReviewSomeday:       "Пора взяться?",
+		ReviewDone:          "✓ Обзор завершён. Хорошей недели!",
+		ReviewDoneInbox:     "Во входящих осталось: %d — разберите их: /inbox",
+		AskProjectStep:      "Какой следующий шаг в этом проекте? Одно конкретное действие.",
+		StepAdded:           "✓ Шаг добавлен: «%s»",
+		ProjectDone:         "✓ Проект завершён",
+		ProjectHasOpen:      "У проекта есть незавершённые шаги — сначала выполните их.",
+		StartReviewButton:   "Начать обзор",
+		NextButton:          "Дальше →",
+		SkipStepButton:      "Пропустить шаг ⇥",
+		ReceivedButton:      "✓ Получено",
+		KeepWaitingButton:   "Ждать дальше →",
+		AddStepButton:       "➕ Следующий шаг",
+		ProjectDoneButton:   "✓ Проект завершён",
+		StartButton:         "▶ В работу",
+		TrashButton:         "🗑 Удалить",
+		KeepButton:          "Оставить →",
+		CmdInbox:            "Разобрать входящие",
+		CmdCancel:           "Остановить разбор",
+		CmdHelp:             "Как пользоваться",
+		CmdBoard:            "Доска со всеми списками",
+		CmdToday:            "План на сегодня и хронометраж",
+		OpenBoard:           "📋 Открыть доску",
+		BoardText:           "Все списки на одной доске: карточки с фото и видео, комментарии, теги, перетаскивание между списками.",
+		BoardOff:            "Доска пока не подключена.",
+		BotDescription:      "Белка — личный помощник по методу GTD. Пишите или надиктовывайте всё, что приходит в голову, — я сохраню это во «Входящие». Потом помогу разобрать: следующие действия по контекстам, проекты, ожидание, календарь с напоминаниями и еженедельный обзор. Нажмите «Старт», чтобы начать.",
+		BotShortDescription: "Личный GTD-помощник: записывайте мысли текстом или голосом, разбирайте их по спискам и ничего не забывайте.",
 		Help: `Белка помогает выкинуть всё из головы и ничего не забыть.
 
 1. Записывайте. Текст, голосовое, фото, видео или пересланное сообщение сразу попадает во «Входящие» — без вопросов. Фото без подписи я попрошу подписать.
 2. Разбирайте. /inbox показывает записи по одной; на вопросы отвечайте кнопками. Каждая запись уходит в свой список: корзина, заметки, когда-нибудь, следующие действия (с контекстом), ожидание (кого ждём и к какому дню), календарь или проект.
 3. Делайте. /next — следующие действия по контекстам, /calendar, /waiting, /projects, /someday, /notes — остальные списки. ✓ отмечает сделанное. /board открывает все списки на одной доске.
+   /today — план на сегодня: утром выберите дела, ▶ запускает таймер, ⏹ останавливает; вечером я покажу план и факт и спрошу, сколько заняло сделанное.
 4. Оглядывайтесь. Вечером я напомню разобрать «Входящие», раз в неделю — провести обзор (/review). Время, язык и часовой пояс — в /settings, контексты — в /contexts.
 
 Если я задал вопрос, отвечайте на него через «Ответить» — иначе текст попадёт во «Входящие». /cancel прерывает разбор.`,
@@ -609,51 +659,76 @@ var catalog = map[Locale]map[Key]string{
 		AgendaTomorrow:        "📅 Tomorrow, %s:",
 		AgendaNothingTomorrow: "Nothing in the calendar tomorrow.",
 		AgendaAllDay:          "all day",
-		ProcessButton:         "Process",
-		WeeklyNudge:           "🔍 Time for your weekly review.",
-		CmdReview:             "Weekly review",
-		ReviewHeader:          "🔍 Review · step %d of %d · %s",
-		ReviewPosition:        "(%d of %d)",
-		ReviewLast:            "Last review: %s.",
-		ReviewFirst:           "This is your first review.",
-		ReviewInbox:           "Items in the inbox: %d. Process them so nothing stays on your mind.",
-		ReviewInboxEmpty:      "The inbox is empty ✓",
-		ReviewCalendar:        "The next two weeks and anything overdue. Anything to prepare for?",
-		ReviewCalendarNone:    "Nothing in the next two weeks.",
-		ReviewWaiting:         "Received, or time to follow up?",
-		ReviewSteps:           "Next actions: %d.",
-		ReviewStuck:           "⚠ No next action — the project is stuck.",
-		ReviewSomeday:         "Time to start it?",
-		ReviewDone:            "✓ Review done. Have a good week!",
-		ReviewDoneInbox:       "Still in the inbox: %d — process them: /inbox",
-		AskProjectStep:        "What is the next step of this project? One concrete action.",
-		StepAdded:             "✓ Step added: “%s”",
-		ProjectDone:           "✓ Project done",
-		ProjectHasOpen:        "The project has open steps — complete them first.",
-		StartReviewButton:     "Start review",
-		NextButton:            "Next →",
-		SkipStepButton:        "Skip step ⇥",
-		ReceivedButton:        "✓ Received",
-		KeepWaitingButton:     "Keep waiting →",
-		AddStepButton:         "➕ Next step",
-		ProjectDoneButton:     "✓ Project done",
-		StartButton:           "▶ Start",
-		TrashButton:           "🗑 Delete",
-		KeepButton:            "Keep →",
-		CmdInbox:              "Sort the inbox",
-		CmdCancel:             "Stop sorting",
-		CmdHelp:               "How to use",
-		CmdBoard:              "The board with all lists",
-		OpenBoard:             "📋 Open the board",
-		BoardText:             "All your lists on one board: cards with photos and videos, comments, tags, drag and drop between lists.",
-		BoardOff:              "The board is not set up yet.",
-		BotDescription:        "Belka is a personal assistant for the GTD method. Type or dictate anything that comes to mind — I'll keep it in your Inbox. Then I'll help you sort it: next actions by context, projects, waiting for, a calendar with reminders and a weekly review. Press Start to begin.",
-		BotShortDescription:   "Personal GTD assistant: capture thoughts by text or voice, sort them into lists and forget nothing.",
+		AgendaPlanDone:        "📋 Plan: %d of %d done",
+		AgendaTime:            "⏱ Time today: %s",
+		AgendaTimerRunning:    "⏱ The timer is still running: %s (since %s). Stop it in /today.",
+
+		TodayTitle:          "📋 Today, %s",
+		TodayEmpty:          "Nothing planned yet. Tap “📝 Choose tasks” to pick next actions for today.",
+		TodayRunning:        "⏱ Running: %s — %s",
+		TodayTotal:          "⏱ Today: %s",
+		TimerStopped:        "⏹ Logged: %s — %s",
+		StopButton:          "⏹ Stop",
+		PlanButton:          "📝 Choose tasks",
+		PlanMorningButton:   "📝 Choose today's tasks",
+		PlanPick:            "📝 What will you do today? Mark tasks with the buttons.",
+		PlanNoNext:          "No next actions — sort your inbox first: /inbox.",
+		PlanReady:           "Done →",
+		LogTimeButton:       "⏱ Log time",
+		AskSpent:            "⏱ How long did “%s” take?",
+		SkipButton:          "Skip",
+		EnoughButton:        "Enough",
+		TimeLogged:          "✓ Time logged. Today: %s.",
+		SpentMinutes:        "%d min",
+		SpentHours:          "%d h",
+		SpentHoursMinutes:   "%d h %d min",
+		ProcessButton:       "Process",
+		WeeklyNudge:         "🔍 Time for your weekly review.",
+		CmdReview:           "Weekly review",
+		ReviewHeader:        "🔍 Review · step %d of %d · %s",
+		ReviewPosition:      "(%d of %d)",
+		ReviewLast:          "Last review: %s.",
+		ReviewFirst:         "This is your first review.",
+		ReviewInbox:         "Items in the inbox: %d. Process them so nothing stays on your mind.",
+		ReviewInboxEmpty:    "The inbox is empty ✓",
+		ReviewCalendar:      "The next two weeks and anything overdue. Anything to prepare for?",
+		ReviewCalendarNone:  "Nothing in the next two weeks.",
+		ReviewWaiting:       "Received, or time to follow up?",
+		ReviewSteps:         "Next actions: %d.",
+		ReviewStuck:         "⚠ No next action — the project is stuck.",
+		ReviewSomeday:       "Time to start it?",
+		ReviewDone:          "✓ Review done. Have a good week!",
+		ReviewDoneInbox:     "Still in the inbox: %d — process them: /inbox",
+		AskProjectStep:      "What is the next step of this project? One concrete action.",
+		StepAdded:           "✓ Step added: “%s”",
+		ProjectDone:         "✓ Project done",
+		ProjectHasOpen:      "The project has open steps — complete them first.",
+		StartReviewButton:   "Start review",
+		NextButton:          "Next →",
+		SkipStepButton:      "Skip step ⇥",
+		ReceivedButton:      "✓ Received",
+		KeepWaitingButton:   "Keep waiting →",
+		AddStepButton:       "➕ Next step",
+		ProjectDoneButton:   "✓ Project done",
+		StartButton:         "▶ Start",
+		TrashButton:         "🗑 Delete",
+		KeepButton:          "Keep →",
+		CmdInbox:            "Sort the inbox",
+		CmdCancel:           "Stop sorting",
+		CmdHelp:             "How to use",
+		CmdBoard:            "The board with all lists",
+		CmdToday:            "Today's plan and time log",
+		OpenBoard:           "📋 Open the board",
+		BoardText:           "All your lists on one board: cards with photos and videos, comments, tags, drag and drop between lists.",
+		BoardOff:            "The board is not set up yet.",
+		BotDescription:      "Belka is a personal assistant for the GTD method. Type or dictate anything that comes to mind — I'll keep it in your Inbox. Then I'll help you sort it: next actions by context, projects, waiting for, a calendar with reminders and a weekly review. Press Start to begin.",
+		BotShortDescription: "Personal GTD assistant: capture thoughts by text or voice, sort them into lists and forget nothing.",
 		Help: `Belka helps you get everything out of your head and forget nothing.
 
 1. Capture. Text, voice, photos, videos and forwarded messages go straight to your Inbox — no questions asked. If a photo has no caption, I'll ask for one.
 2. Sort. /inbox shows the items one by one; answer the questions with buttons. Each item goes to its list: trash, notes, someday, next actions (with a context), waiting (for whom and by when), calendar or a project.
 3. Do. /next shows next actions by context; /calendar, /waiting, /projects, /someday and /notes are the other lists. ✓ marks things done. /board opens all lists on one board.
+   /today is the day plan: pick tasks in the morning, ▶ starts the timer, ⏹ stops it; in the evening I show the plan against what was done and ask how long things took.
 4. Look back. In the evening I remind you to sort the Inbox, once a week to do a review (/review). Times, language and timezone are in /settings, contexts in /contexts.
 
 When I ask a question, answer it with "Reply" — otherwise the text goes to your Inbox. /cancel stops sorting.`,

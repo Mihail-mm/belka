@@ -311,3 +311,30 @@ func TestAgendaMigrationSchedulesExistingUsers(t *testing.T) {
 		t.Fatalf("migrate up after rollback: %v", err)
 	}
 }
+
+// 00016 rolls back with a plan and a running timer in place, and applies again.
+func TestDayPlanMigrationRollsBack(t *testing.T) {
+	pool, provider := freshSchema(t)
+	ctx := t.Context()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, locale) VALUES ('00000000-0000-7000-8000-000000000001', 'en');
+		INSERT INTO items (id, user_id, list, content, source) VALUES
+			('00000000-0000-7000-8000-000000000002', '00000000-0000-7000-8000-000000000001', 'someday', 'report', 'text');
+		INSERT INTO day_plan (user_id, day, item_id) VALUES
+			('00000000-0000-7000-8000-000000000001', '2026-12-17', '00000000-0000-7000-8000-000000000002');
+		INSERT INTO time_entries (id, user_id, item_id, day, started_at) VALUES
+			('00000000-0000-7000-8000-000000000003', '00000000-0000-7000-8000-000000000001',
+			 '00000000-0000-7000-8000-000000000002', '2026-12-17', now());`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 15); err != nil {
+		t.Fatalf("roll back to 00015: %v", err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate up after rollback: %v", err)
+	}
+}

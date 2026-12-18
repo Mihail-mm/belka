@@ -250,6 +250,28 @@ CREATE TABLE reviews (
 );
 CREATE INDEX ON reviews (user_id, kind, completed_at DESC);
 
+-- The next actions chosen for a local day; the day's calendar items are in the plan anyway.
+CREATE TABLE day_plan (
+    user_id  uuid        NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    day      date        NOT NULL,
+    item_id  uuid        NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+    added_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, day, item_id)
+);
+
+-- Time spent on items, counted to the local day it started on: a running timer
+-- (started_at, no seconds yet; at most one per user) or time logged afterwards (seconds).
+CREATE TABLE time_entries (
+    id         uuid PRIMARY KEY,
+    user_id    uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    item_id    uuid NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+    day        date NOT NULL,
+    started_at timestamptz,
+    seconds    int CHECK (seconds >= 0),
+    CHECK (started_at IS NOT NULL OR seconds IS NOT NULL)
+);
+CREATE UNIQUE INDEX time_entries_one_running ON time_entries (user_id) WHERE seconds IS NULL;
+
 CREATE TABLE tg_dialog_states (
     user_id    uuid PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
     state      jsonb NOT NULL,

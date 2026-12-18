@@ -131,6 +131,11 @@ type fakeGTD struct {
 	reviews      []time.Time
 	reviewIDs    []uuid.UUID
 	voices       []capturedVoice
+	// The day plan and the time log.
+	plan         map[string][]uuid.UUID // by day: the chosen next actions
+	spent        map[uuid.UUID]time.Duration
+	running      uuid.UUID // the item of the running timer; uuid.Nil if none
+	runningSince time.Time
 }
 
 // put adds an item straight into a list; e carries its list fields.
@@ -180,28 +185,15 @@ func (f *fakeGTD) FilteredPage(ctx context.Context, userID uuid.UUID, list gtd.L
 	return entries, more, nil
 }
 
-// CompletedBetween returns every completed item, whenever it was completed.
-func (f *fakeGTD) CompletedBetween(context.Context, uuid.UUID, time.Time, time.Time) ([]string, error) {
-	var done []*fakeItem
-	for _, it := range f.items {
-		if it.Done {
-			done = append(done, it)
-		}
-	}
-	slices.SortFunc(done, func(a, b *fakeItem) int { return a.created - b.created })
-	contents := make([]string, 0, len(done))
-	for _, it := range done {
-		contents = append(contents, it.Content)
-	}
-	return contents, nil
-}
-
 func (f *fakeGTD) Complete(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
 	it, ok := f.items[id]
 	if !ok || it.Done || !slices.Contains([]gtd.List{gtd.ListNext, gtd.ListWaiting, gtd.ListCalendar}, it.List) {
 		return gtd.ErrNotOpen
 	}
 	it.Done = true
+	if f.running == id {
+		f.running = uuid.Nil
+	}
 	return nil
 }
 
@@ -386,6 +378,8 @@ func newFakeGTD() *fakeGTD {
 		contexts:     []gtd.Context{{ID: uuid.New(), Name: "Home"}, {ID: uuid.New(), Name: "Calls"}, {ID: uuid.New(), Name: "Work"}},
 		decisions:    map[uuid.UUID]gtd.Decision{},
 		projectSteps: map[uuid.UUID][]string{},
+		plan:         map[string][]uuid.UUID{},
+		spent:        map[uuid.UUID]time.Duration{},
 	}
 }
 
