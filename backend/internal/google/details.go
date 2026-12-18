@@ -11,7 +11,7 @@ import (
 // description count as its meeting link.
 var meetingHosts = []string{
 	"zoom.us", "zoom.com", "meet.google.com", "teams.microsoft.com", "teams.live.com",
-	"webex.com", "whereby.com", "telemost.yandex.ru", "meet.jit.si",
+	"webex.com", "whereby.com", "telemost.yandex.ru", "meet.jit.si", "ktalk.ru",
 }
 
 var (
