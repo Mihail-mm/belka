@@ -123,7 +123,7 @@ erDiagram
 | # | GTD list | Storage |
 |---|----------|---------|
 | 1 | Inbox | `items.list = 'inbox'` |
-| 2 | Trash | `items.list = 'trash'` (kept for undo; purge job is post-MVP) |
+| 2 | Trash | `items.list = 'trash'` (`/trash` and the board's trash: back to the Inbox or deleted for good, by hand only; the latest trashed first by `updated_at`) |
 | 3 | Notes | `items.list = 'notes'` |
 | 4 | Waiting | `items.list = 'waiting'` + `waiting_for`, `waiting_since`, `waiting_expected_at` |
 | 5 | Calendar | `items.list = 'calendar'` + `due_at`, `due_all_day` |

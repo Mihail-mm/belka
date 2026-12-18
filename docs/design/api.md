@@ -56,6 +56,9 @@
 | GET | `/api/v1/items/{id}` | — | `{ id, list, content, description, done, forward_from, forward_url, meeting_url, location, google_description, media: Media[], comments: Comment[], tags: string[], properties: Property[] }`, comments oldest first; `description` is the user's own; `meeting_url` (the video call), `location` and `google_description` (plain text) come from the Google event the item was pulled from, empty otherwise |
 | POST | `/api/v1/items` | `{ content }` | `201 { id }` in the Inbox |
 | PUT | `/api/v1/items/{id}/text` | `{ content, description }` | `204`; a new title of a calendar item is pushed to its Google event; `422 empty_content` for an empty title, `409 read_only` for an event of the main Google calendar |
+| GET | `/api/v1/trash` | `page` (from 0) | `{ cards: Card[], more }`: 50 trashed cards a page, the latest trashed first, each with `trashed_at`; `422 invalid_page` |
+| POST | `/api/v1/items/{id}/restore` | — | `204`; the item goes from the trash back to the Inbox; `409 not_in_trash` |
+| DELETE | `/api/v1/items/{id}` | — | `204`; an item in the trash is deleted for good with its comments, tags and media links; `409 not_in_trash`, `409 google_push_pending` while its Google event is still being deleted |
 | POST | `/api/v1/items/{id}/complete` | — | `204`; next, waiting and calendar items (others: move `done_now`) |
 | POST | `/api/v1/items/{id}/move` | `{ decision }`: `Decision` below plus `{"type":"inbox"}`; days as `expected_on` / `due_on` (`YYYY-MM-DD`), a calendar item's time as `due_time` (`HH:MM`, none = all day), all in the user's timezone | `204`; `409 not_open` / `read_only` / `context_not_found`, `422 invalid_decision` |
 | POST | `/api/v1/items/{id}/send-media` | — | `204`; the bot sends the item's media to the user's chat |
@@ -197,6 +200,7 @@ Any other text or voice message = **capture to Inbox**. This is the default, so 
 |---------|---------|
 | `lang:ru` | choose language (registration) |
 | `q:<question>:<y\|n>:<item>` | clarify: answer a yes/no question about the item. Questions: `a` actionable, `u` useful later, `m` mine, `n` now, `d` fixed date, `s` single step, `t` under 2 minutes, `x` done now |
+| `tr:r:<page>:<item>`, `tr:a:<page>:<item>`, `tr:d:<page>:<item>` | `/trash` (a list like the others, `pg:t:<page>`, the latest trashed first): `r` restores the item to the Inbox, `a` asks whether to delete it for good, `d` deletes it; then the page is shown again. An item restored or deleted elsewhere just refreshes the page |
 | `rt:<item>` | clarify: asks for a shorter title of an Inbox item; the rest of its text goes to the description |
 | `cx:<context>:<item>` | clarify: choose the context of a next action (or of a project's first step); a context deleted meanwhile asks for the context again, keeping the project's answers |
 | `we:<days>:<item>`, `we:o:<item>` | clarify: the waiting item's answer is expected in `<days>` days (`1`, `3`, `7`; `0` no date), or `o` another date (reply). The name typed before is kept in the dialog; if the dialog is gone (`/cancel`, another question) the button asks for the name again, and on an item already sorted it answers "already sorted" |

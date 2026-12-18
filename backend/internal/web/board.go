@@ -37,6 +37,7 @@ type cardJSON struct {
 	Comments          int        `json:"comments"`
 	Tags              []string   `json:"tags"`
 	Cover             *mediaJSON `json:"cover"`
+	TrashedAt         *time.Time `json:"trashed_at,omitempty"` // only in the trash
 }
 
 type columnJSON struct {

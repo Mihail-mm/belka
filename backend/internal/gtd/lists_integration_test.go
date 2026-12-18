@@ -108,10 +108,6 @@ func TestListPageCalendarAndWaitingFields(t *testing.T) {
 	if len(waiting) != 1 || waiting[0].WaitingFor != "Nino" || waiting[0].WaitingSince.IsZero() {
 		t.Fatalf("waiting = %+v", waiting)
 	}
-
-	if _, _, err := s.ListPage(t.Context(), user, ListTrash, 0, 10); err == nil {
-		t.Fatal("the trash is not browsed: want an error")
-	}
 }
 
 func TestComplete(t *testing.T) {

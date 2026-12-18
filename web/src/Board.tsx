@@ -11,6 +11,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, type Board, type Card, type Decision, type ListName } from "./api";
 import { CardDialog } from "./CardDialog";
+import { Trash } from "./Trash";
 import { CardView } from "./CardView";
 import { FilterBar } from "./FilterBar";
 import { fromQuery, isFiltered, toQuery, type Filters } from "./filters";
@@ -35,6 +36,7 @@ export function BoardView({ googleCalendar, onSignedOut }: { googleCalendar: boo
   const [filters, setFilters] = useState<Filters>(() => fromQuery(window.location.search));
   const [showFilters, setShowFilters] = useState(() => isFiltered(filters));
   const [syncing, setSyncing] = useState(false);
+  const [showTrash, setShowTrash] = useState(false);
 
   // A click opens the card; a drag starts only after the pointer moves, and on a
   // touch screen after a long press, so the columns still scroll.
@@ -124,6 +126,7 @@ export function BoardView({ googleCalendar, onSignedOut }: { googleCalendar: boo
             {syncing ? "⟳ …" : t.syncGoogle}
           </button>
         )}
+        <button onClick={() => setShowTrash(true)}>🗑 {t.trash}</button>
         <button className="link" onClick={() => api.signOut().finally(onSignedOut)}>
           {t.signOut}
         </button>
@@ -144,6 +147,7 @@ export function BoardView({ googleCalendar, onSignedOut }: { googleCalendar: boo
         {dragged && <TrashZone />}
         <DragOverlay dropAnimation={null}>{dragged && <CardView placed={dragged} overlay />}</DragOverlay>
       </DndContext>
+      {showTrash && <Trash onClose={() => setShowTrash(false)} onRestored={() => void reload()} onError={report} />}
       {opened && board && (
         <CardDialog
           placed={opened}
