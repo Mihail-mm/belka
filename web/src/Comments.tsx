@@ -2,6 +2,7 @@ import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, type Comment } from "./api";
 import { formatDay, formatTime } from "./dates";
 import { useEnv } from "./env";
+import { Linked } from "./Linked";
 
 interface Props {
   itemId: string;
@@ -107,7 +108,9 @@ function CommentView({ comment, onEdited, onDeleted, onError }: CommentProps) {
         )}
       </header>
       {editing === null ? (
-        <p className="comment-body">{comment.body}</p>
+        <p className="comment-body">
+          <Linked text={comment.body} />
+        </p>
       ) : (
         <form className="composer" onSubmit={save}>
           <textarea
