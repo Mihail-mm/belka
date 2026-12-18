@@ -33,6 +33,9 @@ func TestFilters(t *testing.T) {
 	if _, err := s.SetProperties(ctx, userID, nino, []Property{{"area", "Work"}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.SetText(ctx, userID, nino, "call Nino", "ask about the contract"); err != nil {
+		t.Fatal(err)
+	}
 
 	inbox := func(f Filter) []string {
 		t.Helper()
@@ -46,23 +49,24 @@ func TestFilters(t *testing.T) {
 		f    Filter
 		want []string
 	}{
-		"none":             {Filter{}, []string{"buy milk #home", "receipt", "call Nino", "plain 100%"}},
-		"created in a day": {Filter{TimeBy: ByCreated, From: day(1), To: day(2)}, []string{"buy milk #home"}},
-		"created since":    {Filter{TimeBy: ByCreated, From: day(2)}, []string{"receipt", "call Nino", "plain 100%"}},
-		"media":            {Filter{Sources: []string{SourceMedia}}, []string{"receipt"}},
-		"forwarded":        {Filter{Sources: []string{SourceForwarded}}, []string{"receipt"}},
-		"voice or media":   {Filter{Sources: []string{SourceVoice, SourceMedia}}, []string{"receipt"}},
-		"tag":              {Filter{Tags: []string{"#Home"}}, []string{"buy milk #home"}},
-		"all tags":         {Filter{Tags: []string{"home", "work"}}, []string{}},
-		"property":         {Filter{Properties: []Property{{"area", "Work"}}}, []string{"call Nino"}},
-		"other value":      {Filter{Properties: []Property{{"area", "Home"}}}, []string{}},
-		"query in text":    {Filter{Query: "MILK"}, []string{"buy milk #home"}},
-		"query in comment": {Filter{Query: "trip"}, []string{"call Nino"}},
-		"query literal %":  {Filter{Query: "0%"}, []string{"plain 100%"}},
-		"query no match":   {Filter{Query: "m%k"}, []string{}},
-		"has media":        {Filter{HasMedia: true}, []string{"receipt"}},
-		"has comments":     {Filter{HasComments: true}, []string{"call Nino"}},
-		"text with notes":  {Filter{Sources: []string{SourceText}, HasComments: true}, []string{"call Nino"}},
+		"none":                 {Filter{}, []string{"buy milk #home", "receipt", "call Nino", "plain 100%"}},
+		"created in a day":     {Filter{TimeBy: ByCreated, From: day(1), To: day(2)}, []string{"buy milk #home"}},
+		"created since":        {Filter{TimeBy: ByCreated, From: day(2)}, []string{"receipt", "call Nino", "plain 100%"}},
+		"media":                {Filter{Sources: []string{SourceMedia}}, []string{"receipt"}},
+		"forwarded":            {Filter{Sources: []string{SourceForwarded}}, []string{"receipt"}},
+		"voice or media":       {Filter{Sources: []string{SourceVoice, SourceMedia}}, []string{"receipt"}},
+		"tag":                  {Filter{Tags: []string{"#Home"}}, []string{"buy milk #home"}},
+		"all tags":             {Filter{Tags: []string{"home", "work"}}, []string{}},
+		"property":             {Filter{Properties: []Property{{"area", "Work"}}}, []string{"call Nino"}},
+		"other value":          {Filter{Properties: []Property{{"area", "Home"}}}, []string{}},
+		"query in text":        {Filter{Query: "MILK"}, []string{"buy milk #home"}},
+		"query in comment":     {Filter{Query: "trip"}, []string{"call Nino"}},
+		"query in description": {Filter{Query: "contract"}, []string{"call Nino"}},
+		"query literal %":      {Filter{Query: "0%"}, []string{"plain 100%"}},
+		"query no match":       {Filter{Query: "m%k"}, []string{}},
+		"has media":            {Filter{HasMedia: true}, []string{"receipt"}},
+		"has comments":         {Filter{HasComments: true}, []string{"call Nino"}},
+		"text with notes":      {Filter{Sources: []string{SourceText}, HasComments: true}, []string{"call Nino"}},
 	} {
 		if got := inbox(c.f); !slices.Equal(got, c.want) {
 			t.Errorf("%s: got %q, want %q", name, got, c.want)

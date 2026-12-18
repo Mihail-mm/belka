@@ -358,6 +358,44 @@ a {
   overflow-wrap: anywhere;
 }
 
+.dialog .title.editable {
+  cursor: text;
+}
+
+.card-description {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.text-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.text-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-right: 28px;
+}
+
+.text-editor textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.text-editor .title-input {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.text-editor .composer-buttons {
+  justify-content: flex-end;
+}
+
 .dialog label {
   display: flex;
   flex-direction: column;

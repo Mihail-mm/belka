@@ -45,6 +45,7 @@ var questionText = map[question]i18n.Key{
 const (
 	questionPrefix = "q:"
 	contextPrefix  = "cx:"
+	retitlePrefix  = "rt:"
 	answerYes      = "y"
 	answerNo       = "n"
 )
@@ -74,10 +75,39 @@ func ask(u identity.User, item gtd.Item, q question) Reply {
 	data := func(answer string) string {
 		return questionPrefix + string(q) + ":" + answer + ":" + encodeID(item.ID)
 	}
-	return Reply{
-		Text:     itemText(item) + "\n\n" + i18n.T(u.Locale, questionText[q]),
-		Keyboard: [][]Button{{{Text: yes, Data: data(answerYes)}, {Text: no, Data: data(answerNo)}}},
+	keyboard := [][]Button{{{Text: yes, Data: data(answerYes)}, {Text: no, Data: data(answerNo)}}}
+	if q == qActionable {
+		keyboard = append(keyboard, []Button{{Text: i18n.T(u.Locale, i18n.RetitleButton), Data: retitlePrefix + encodeID(item.ID)}})
 	}
+	return Reply{Text: itemText(item) + "\n\n" + i18n.T(u.Locale, questionText[q]), Keyboard: keyboard}
+}
+
+// askTitle asks for a shorter title of an Inbox item before it is clarified.
+func (h *Handlers) askTitle(ctx context.Context, u identity.User, data string) (Response, error) {
+	itemID, err := decodeID(strings.TrimPrefix(data, retitlePrefix))
+	if err != nil {
+		return Response{}, err
+	}
+	item, open, err := h.openInboxItem(ctx, u, itemID)
+	if err != nil || !open {
+		return alreadySorted(u, err)
+	}
+	return h.expectInput(ctx, u, item, Dialog{Step: stepTitle}, i18n.AskTitle)
+}
+
+// retitle gives the item the typed title and asks the first question again.
+func (h *Handlers) retitle(ctx context.Context, u identity.User, item gtd.Item, title string) (Response, error) {
+	if err := h.gtd.Retitle(ctx, u.ID, item.ID, title); err != nil {
+		return Response{}, err
+	}
+	if err := h.dialogs.Clear(ctx, u.ID); err != nil {
+		return Response{}, err
+	}
+	item, err := h.gtd.Item(ctx, u.ID, item.ID)
+	if err != nil {
+		return Response{}, err
+	}
+	return send(ask(u, item, qActionable)), nil
 }
 
 // answerQuestion moves the flow one step on a button press.
@@ -245,6 +275,8 @@ func (h *Handlers) answerInput(ctx context.Context, u identity.User, d Dialog, t
 		return h.answerWaitingFor(ctx, u, d, item, text)
 	case stepWaitingDate:
 		return h.answerExpectedDate(ctx, u, d, item, text)
+	case stepTitle:
+		return h.retitle(ctx, u, item, text)
 	case stepDate:
 		loc, err := time.LoadLocation(u.Timezone)
 		if err != nil {

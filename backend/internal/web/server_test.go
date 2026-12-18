@@ -163,6 +163,19 @@ func (f *fakeGTD) ItemTags(_ context.Context, userID, itemID uuid.UUID) ([]strin
 	return f.tags[itemID], nil
 }
 
+func (f *fakeGTD) SetText(_ context.Context, userID, itemID uuid.UUID, title, description string) error {
+	if err := f.mine(userID, itemID); err != nil {
+		return err
+	}
+	if strings.TrimSpace(title) == "" {
+		return gtd.ErrEmptyContent
+	}
+	it := f.items[itemID]
+	it.Content, it.Description = title, description
+	f.items[itemID] = it
+	return nil
+}
+
 func (f *fakeGTD) SetTags(_ context.Context, userID, itemID uuid.UUID, tags []string) ([]string, error) {
 	if err := f.mine(userID, itemID); err != nil {
 		return nil, err
@@ -461,7 +474,7 @@ func TestItemEventDetails(t *testing.T) {
 	var item struct {
 		MeetingURL  string `json:"meeting_url"`
 		Location    string
-		Description string
+		Description string `json:"google_description"`
 	}
 	x.do("GET", "/api/v1/items/"+id.String(), x.token, nil).decode(t, &item)
 	if item.MeetingURL != "https://zoom.us/j/1" || item.Location != "Room 4" || item.Description != "Agenda" {
@@ -494,6 +507,24 @@ func TestItemChanges(t *testing.T) {
 	x.do("POST", "/api/v1/items/"+uuid.New().String()+"/move", x.token, map[string]any{"decision": map[string]any{"type": "someday"}}).
 		wantProblem(t, http.StatusConflict, "not_open")
 	x.do("POST", path+"/move", x.token, nil).wantProblem(t, http.StatusBadRequest, "bad_request")
+}
+
+func TestSetText(t *testing.T) {
+	x := newAPIHarness(t)
+	id := uuid.New()
+	x.gtd.items[id] = gtd.Item{ID: id, List: gtd.ListInbox, Content: "call the bank about the card and the loan"}
+	path := "/api/v1/items/" + id.String()
+
+	if r := x.do("PUT", path+"/text", x.token, map[string]string{"content": "call the bank", "description": "card and loan"}); r.Code != http.StatusNoContent {
+		t.Fatalf("set text = %d %s", r.Code, r.Body)
+	}
+	var item struct{ Content, Description string }
+	x.do("GET", path, x.token, nil).decode(t, &item)
+	if item.Content != "call the bank" || item.Description != "card and loan" {
+		t.Fatalf("item = %+v", item)
+	}
+	x.do("PUT", path+"/text", x.token, map[string]string{"content": " "}).wantProblem(t, http.StatusUnprocessableEntity, "empty_content")
+	x.do("PUT", "/api/v1/items/"+uuid.New().String()+"/text", x.token, map[string]string{"content": "x"}).wantProblem(t, http.StatusNotFound, "not_found")
 }
 
 func TestDecisions(t *testing.T) {

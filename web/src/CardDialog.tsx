@@ -4,6 +4,7 @@ import type { Placed } from "./Board";
 import { dayPassed, formatDay, formatDue, isOverdue } from "./dates";
 import { useEnv } from "./env";
 import { CustomProperties, TagsEditor } from "./CardLabels";
+import { CardText } from "./CardText";
 import { Comments } from "./Comments";
 import { columns, type Column } from "./moves";
 
@@ -41,7 +42,16 @@ export function CardDialog({ placed, tagOptions, propertyOptions, onClose, onMov
         <button className="close" onClick={onClose} aria-label={t.close}>
           ×
         </button>
-        <h2 className="title">{placed.card.content || "…"}</h2>
+        {item ? (
+          <CardText
+            item={item}
+            readOnly={placed.card.read_only}
+            onSaved={(content, description) => setItem((it) => it && { ...it, content, description })}
+            onError={onError}
+          />
+        ) : (
+          <h2 className="title">{placed.card.content || "…"}</h2>
+        )}
         <section>
           <h3>{t.props.title}</h3>
           <Properties placed={placed} item={item} />
@@ -117,8 +127,8 @@ function Properties({ placed: { card, list }, item }: { placed: Placed; item: It
         />
       )}
       {item?.location && <Property icon="📍" label={t.props.location} value={item.location} />}
-      {item?.description && (
-        <Property icon="¶" label={t.props.description} value={<span className="description">{item.description}</span>} />
+      {item?.google_description && (
+        <Property icon="¶" label={t.props.googleDescription} value={<span className="description">{item.google_description}</span>} />
       )}
       {card.read_only && <Property icon="↪" label={t.props.source} value={t.readOnly} />}
       {item?.forward_from && (

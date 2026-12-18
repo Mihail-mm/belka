@@ -190,9 +190,9 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request, sess Session) {
 		links = append(links, s.mediaOf(sess.User.ID, id, n, m))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"id": it.ID, "list": it.List, "content": it.Content, "done": it.Done,
+		"id": it.ID, "list": it.List, "content": it.Content, "description": it.Description, "done": it.Done,
 		"forward_from": it.Forward.From, "forward_url": it.Forward.URL, "media": links,
 		"comments": commentsJSON(comments), "tags": tags, "properties": propertiesJSON(props),
-		"meeting_url": it.Event.MeetingURL, "location": it.Event.Location, "description": it.Event.Description,
+		"meeting_url": it.Event.MeetingURL, "location": it.Event.Location, "google_description": it.Event.Description,
 	})
 }

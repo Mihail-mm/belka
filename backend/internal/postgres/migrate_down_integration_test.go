@@ -338,3 +338,24 @@ func TestDayPlanMigrationRollsBack(t *testing.T) {
 		t.Fatalf("migrate up after rollback: %v", err)
 	}
 }
+
+func TestItemDescriptionMigrationRollsBack(t *testing.T) {
+	pool, provider := freshSchema(t)
+	ctx := t.Context()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, locale) VALUES ('00000000-0000-7000-8000-000000000001', 'en');
+		INSERT INTO items (id, user_id, list, content, source, description) VALUES
+			('00000000-0000-7000-8000-000000000002', '00000000-0000-7000-8000-000000000001', 'inbox', 'report', 'text', 'details');`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 16); err != nil {
+		t.Fatalf("roll back to 00016: %v", err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate up after rollback: %v", err)
+	}
+}

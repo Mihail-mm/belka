@@ -462,6 +462,16 @@ func (f *fakeGTD) Item(_ context.Context, _ uuid.UUID, id uuid.UUID) (gtd.Item, 
 	return it.Item, nil
 }
 
+func (f *fakeGTD) Retitle(_ context.Context, _ uuid.UUID, id uuid.UUID, title string) error {
+	it, ok := f.items[id]
+	if !ok {
+		return gtd.ErrNotFound
+	}
+	rest, _ := strings.CutPrefix(it.Content, title)
+	it.Content, it.Description = title, strings.TrimSpace(rest)
+	return nil
+}
+
 func (f *fakeGTD) Contexts(context.Context, uuid.UUID) ([]gtd.Context, error) { return f.contexts, nil }
 
 func (f *fakeGTD) Clarify(_ context.Context, _ uuid.UUID, id uuid.UUID, d gtd.Decision) error {
@@ -801,6 +811,26 @@ func TestClarifyWaitingByText(t *testing.T) {
 	}
 	// The next text is a capture again, not an answer.
 	wantText(t, last(x.text("new thought")), i18n.T(i18n.EN, i18n.Captured))
+}
+
+func TestRetitleBeforeClarifying(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	id := x.capture(u, "call the bank about the card and the loan")
+
+	r := x.press(last(x.inbox()), i18n.T(i18n.EN, i18n.RetitleButton))
+	wantText(t, last(r), i18n.T(i18n.EN, i18n.AskTitle))
+
+	question := last(x.answer(" call the bank "))
+	if it := x.gtd.items[id]; it.Content != "call the bank" || it.Description != "about the card and the loan" {
+		t.Fatalf("item = %q / %q", it.Content, it.Description)
+	}
+	wantText(t, question, "call the bank\n\nabout the card and the loan")
+	wantText(t, question, i18n.T(i18n.EN, i18n.QActionable))
+	if _, open := x.dialogs.m[u.ID]; open {
+		t.Fatal("dialog was not cleared")
+	}
+	x.press(question, i18n.T(i18n.EN, i18n.Yes)) // the flow goes on with the new title
 }
 
 func TestClarifyCalendarByText(t *testing.T) {
