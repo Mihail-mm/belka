@@ -204,7 +204,7 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 	if len(entries) == 0 {
 		b.WriteString("\n" + i18n.T(u.Locale, i18n.ListEmpty))
 	}
-	var done, restores, removes, shows, calls []Button
+	var done, restores, removes, stops, shows, calls []Button
 	for i, e := range entries {
 		if v == viewNext && (i == 0 || e.ContextName != entries[i-1].ContextName) {
 			if i > 0 {
@@ -216,6 +216,9 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 		b.WriteString("\n" + n + ". " + entryLine(u, v, e, now, loc))
 		if completable[v] && !e.ReadOnly {
 			done = append(done, Button{Text: "✓ " + n, Data: donePrefix + string(v) + ":" + strconv.Itoa(page) + ":" + encodeID(e.ID)})
+		}
+		if v == viewCalendar && e.Recurrence != "" && !e.ReadOnly {
+			stops = append(stops, stopRepeatButton(page, e, n))
 		}
 		if v == viewTrash {
 			restore, remove := trashButtons(page, e, n)
@@ -231,6 +234,7 @@ func (h *Handlers) listPage(ctx context.Context, u identity.User, v view, page i
 
 	keyboard := append(buttonRows(done), buttonRows(restores)...)
 	keyboard = append(keyboard, buttonRows(removes)...)
+	keyboard = append(keyboard, buttonRows(stops)...)
 	keyboard = append(keyboard, buttonRows(shows)...)
 	keyboard = append(keyboard, buttonRows(calls)...)
 	if nav := navRow(v, page, more); nav != nil {

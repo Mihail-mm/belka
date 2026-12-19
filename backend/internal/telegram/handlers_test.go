@@ -473,6 +473,15 @@ func (f *fakeGTD) Retitle(_ context.Context, _ uuid.UUID, id uuid.UUID, title st
 	return nil
 }
 
+func (f *fakeGTD) SetRecurrence(_ context.Context, _ uuid.UUID, id uuid.UUID, rule string) error {
+	it, ok := f.items[id]
+	if !ok || it.List != gtd.ListCalendar || it.Done {
+		return gtd.ErrNotOpen
+	}
+	it.entry.Recurrence = rule
+	return nil
+}
+
 func (f *fakeGTD) Restore(_ context.Context, _ uuid.UUID, id uuid.UUID) error {
 	it, ok := f.items[id]
 	if !ok || it.List != gtd.ListTrash {
@@ -879,6 +888,56 @@ func TestClarifyCalendarByText(t *testing.T) {
 	got, ok := x.gtd.decisions[id].(gtd.Calendar)
 	if !ok || !got.DueAt.Equal(want.DueAt) || got.AllDay != want.AllDay {
 		t.Fatalf("decision = %#v, want %#v", x.gtd.decisions[id], want)
+	}
+}
+
+func TestClarifyRecurringByText(t *testing.T) {
+	x := newHarness(t)
+	u := x.registered()
+	id := x.capture(u, "team sync")
+
+	r := x.inbox()
+	for _, label := range []string{"Yes", "Yes", "No", "Yes"} { // actionable, mine, not now, fixed date
+		r = x.press(last(r), label)
+	}
+	moved := x.answer("25.12 14:30, Weekly")
+	if got, ok := x.gtd.decisions[id].(gtd.Calendar); !ok || got.Recurrence != "weekly" {
+		t.Fatalf("decision = %#v, want a weekly calendar item", x.gtd.decisions[id])
+	}
+	wantText(t, moved.Send[0], "↻ "+i18n.T(i18n.EN, i18n.RepeatWeekly))
+}
+
+func TestSplitRecurrence(t *testing.T) {
+	cases := []struct{ text, date, rule string }{
+		{"25.12 14:30", "25.12 14:30", ""},
+		{"25.12, каждый день", "25.12", "daily"},
+		{"25.12 9:00,  Каждую неделю ", "25.12 9:00", "weekly"},
+		{"31.01, ежемесячно", "31.01", "monthly"},
+		{"25.12, monthly", "25.12", "monthly"},
+		{"25.12, yearly", "25.12, yearly", ""}, // not a rule: the whole text is a bad date
+	}
+	for _, c := range cases {
+		if date, rule := splitRecurrence(c.text); date != c.date || rule != c.rule {
+			t.Errorf("splitRecurrence(%q) = %q, %q; want %q, %q", c.text, date, rule, c.date, c.rule)
+		}
+	}
+}
+
+func TestStopRepeatingInTheCalendar(t *testing.T) {
+	x := newHarness(t)
+	x.registered()
+	rent := x.gtd.put(gtd.ListCalendar, "pay the rent", gtd.Entry{DueAt: tbilisiDay(t, 25), DueAllDay: true, Recurrence: "monthly"})
+	x.gtd.put(gtd.ListCalendar, "dentist", gtd.Entry{DueAt: tbilisiDay(t, 26), DueAllDay: true})
+
+	r := last(x.browse(viewCalendar))
+	wantText(t, r, "pay the rent · ↻ "+i18n.T(i18n.EN, i18n.RepeatMonthly))
+	if hasButton(r, "✕↻ 2") {
+		t.Fatal("a one-off item has a stop repeating button")
+	}
+	r = *x.press(r, "✕↻ 1").Replace
+	wantText(t, r, "✕↻ “pay the rent” no longer repeats.")
+	if x.gtd.items[rent].entry.Recurrence != "" || hasButton(r, "✕↻ 1") {
+		t.Fatal("the item still repeats")
 	}
 }
 

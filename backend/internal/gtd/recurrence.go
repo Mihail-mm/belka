@@ -2,6 +2,7 @@ package gtd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -9,9 +10,49 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// ErrBadRecurrence is returned for a rule other than "", daily, weekly and monthly.
+var ErrBadRecurrence = errors.New("recurrence is daily, weekly, monthly or empty")
+
 // ValidRecurrence includes the empty rule for a one-off event.
 func ValidRecurrence(rule string) bool {
 	return rule == "" || rule == "daily" || rule == "weekly" || rule == "monthly"
+}
+
+// SetRecurrence changes how an open calendar item repeats after completion; the empty
+// rule stops it repeating. A monthly item repeats on the day of the month it is due.
+// Returns ErrNotOpen for an item that is not an open calendar item and ErrReadOnly for
+// an event of the user's main Google calendar.
+func (s *Service) SetRecurrence(ctx context.Context, userID, itemID uuid.UUID, rule string) error {
+	if !ValidRecurrence(rule) {
+		return ErrBadRecurrence
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var readOnly bool
+		err := tx.QueryRow(ctx, `
+			SELECT google_calendar IS NOT DISTINCT FROM 'primary' FROM items
+			WHERE id = $1 AND user_id = $2 AND list = 'calendar' AND completed_at IS NULL
+			FOR UPDATE`, itemID, userID,
+		).Scan(&readOnly)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotOpen
+		}
+		if err != nil {
+			return fmt.Errorf("lock item: %w", err)
+		}
+		if readOnly {
+			return ErrReadOnly
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE items SET recurrence = $3,
+			       recurrence_day = CASE WHEN $3 = 'monthly' THEN extract(day FROM due_at AT TIME ZONE
+			           (SELECT timezone FROM users WHERE id = $2))::smallint END,
+			       updated_at = now()
+			WHERE id = $1 AND user_id = $2`, itemID, userID, rule,
+		); err != nil {
+			return fmt.Errorf("set recurrence: %w", err)
+		}
+		return nil
+	})
 }
 
 // Advance in local calendar days so a DST change doesn't shift the scheduled hour.
@@ -66,9 +107,10 @@ func repeatItem(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, rule s
 		return err
 	}
 	_, err = tx.Exec(ctx, `
-        INSERT INTO items (id,user_id,list,source,content,description,due_at,due_all_day,
+        INSERT INTO items (id,user_id,list,source,content,description,forward_from,forward_url,due_at,due_all_day,
                            recurrence,recurrence_day,google_event_id,google_calendar,google_push_at)
-        SELECT $1::uuid,user_id,'calendar','text',content,description,$2,due_all_day,
+        SELECT $1::uuid,user_id,'calendar',CASE WHEN source = 'media' THEN 'media' ELSE 'text' END,
+               content,description,forward_from,forward_url,$2,due_all_day,
                recurrence,recurrence_day,replace($1::uuid::text, '-', ''),'belka',now()
         FROM items WHERE id = $3 AND user_id = $4`, id, next, itemID, userID)
 	if err != nil {
@@ -76,6 +118,11 @@ func repeatItem(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, rule s
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO item_tags (item_id,tag) SELECT $1,tag FROM item_tags WHERE item_id = $2`, id, itemID); err != nil {
 		return fmt.Errorf("copy tags: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+        INSERT INTO item_media (item_id,user_id,message_id,kind,file_id,thumb_file_id)
+        SELECT $1,user_id,message_id,kind,file_id,thumb_file_id FROM item_media WHERE item_id = $2`, id, itemID); err != nil {
+		return fmt.Errorf("copy media: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO item_properties (item_id,key,value) SELECT $1,key,value FROM item_properties WHERE item_id = $2`, id, itemID); err != nil {
 		return fmt.Errorf("copy properties: %w", err)

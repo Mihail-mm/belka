@@ -202,3 +202,23 @@ func (s *Server) setText(w http.ResponseWriter, r *http.Request, sess Session) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// setRecurrence changes how a calendar item repeats after completion: {"recurrence": "weekly"};
+// "" stops it repeating.
+func (s *Server) setRecurrence(w http.ResponseWriter, r *http.Request, sess Session) {
+	id, ok := itemID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Recurrence string `json:"recurrence"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if err := s.gtd.SetRecurrence(r.Context(), sess.User.ID, id, body.Recurrence); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

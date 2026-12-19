@@ -57,16 +57,17 @@ func (f fakeSessions) Delete(_ context.Context, token string) error {
 
 // fakeGTD holds one user's items; other users see none of them.
 type fakeGTD struct {
-	owner    uuid.UUID
-	lists    map[gtd.List][]gtd.Entry
-	items    map[uuid.UUID]gtd.Item
-	media    map[uuid.UUID][]gtd.Media
-	moves    map[uuid.UUID]gtd.Decision
-	comments map[uuid.UUID][]gtd.Comment // by item
-	filter   gtd.Filter                  // the last one the board asked for
-	tags     map[uuid.UUID][]string
-	props    map[uuid.UUID][]gtd.Property
-	captured []string
+	owner      uuid.UUID
+	lists      map[gtd.List][]gtd.Entry
+	items      map[uuid.UUID]gtd.Item
+	media      map[uuid.UUID][]gtd.Media
+	moves      map[uuid.UUID]gtd.Decision
+	comments   map[uuid.UUID][]gtd.Comment // by item
+	filter     gtd.Filter                  // the last one the board asked for
+	tags       map[uuid.UUID][]string
+	props      map[uuid.UUID][]gtd.Property
+	captured   []string
+	recurrence map[uuid.UUID]string
 }
 
 func (f *fakeGTD) mine(userID, itemID uuid.UUID) error {
@@ -182,6 +183,17 @@ func (f *fakeGTD) DeleteForever(_ context.Context, userID, itemID uuid.UUID) err
 		return gtd.ErrNotInTrash
 	}
 	delete(f.items, itemID)
+	return nil
+}
+
+func (f *fakeGTD) SetRecurrence(_ context.Context, userID, itemID uuid.UUID, rule string) error {
+	if !gtd.ValidRecurrence(rule) {
+		return gtd.ErrBadRecurrence
+	}
+	if f.mine(userID, itemID) != nil || f.items[itemID].List != gtd.ListCalendar {
+		return gtd.ErrNotOpen
+	}
+	f.recurrence[itemID] = rule
 	return nil
 }
 
@@ -302,6 +314,7 @@ func newAPIHarness(t *testing.T) *apiHarness {
 		owner: owner, lists: map[gtd.List][]gtd.Entry{}, items: map[uuid.UUID]gtd.Item{},
 		media: map[uuid.UUID][]gtd.Media{}, moves: map[uuid.UUID]gtd.Decision{},
 		comments: map[uuid.UUID][]gtd.Comment{}, tags: map[uuid.UUID][]string{}, props: map[uuid.UUID][]gtd.Property{},
+		recurrence: map[uuid.UUID]string{},
 	}
 	tg := &fakeTelegram{fileServer: files.URL, sent: map[int64][]gtd.Media{}}
 	users := fakeUsers{tgOwner: {ID: owner, Locale: i18n.EN, Timezone: "Asia/Tbilisi"}}
@@ -585,6 +598,24 @@ func TestSetText(t *testing.T) {
 	x.do("PUT", "/api/v1/items/"+uuid.New().String()+"/text", x.token, map[string]string{"content": "x"}).wantProblem(t, http.StatusNotFound, "not_found")
 }
 
+func TestSetRecurrence(t *testing.T) {
+	x := newAPIHarness(t)
+	rent, note := uuid.New(), uuid.New()
+	x.gtd.items[rent] = gtd.Item{ID: rent, List: gtd.ListCalendar, Content: "pay the rent"}
+	x.gtd.items[note] = gtd.Item{ID: note, List: gtd.ListNotes, Content: "idea"}
+	set := func(id uuid.UUID, rule string) result {
+		return x.do("PUT", "/api/v1/items/"+id.String()+"/recurrence", x.token, map[string]string{"recurrence": rule})
+	}
+	if r := set(rent, "monthly"); r.Code != http.StatusNoContent || x.gtd.recurrence[rent] != "monthly" {
+		t.Fatalf("set = %d, rule %q", r.Code, x.gtd.recurrence[rent])
+	}
+	if r := set(rent, ""); r.Code != http.StatusNoContent || x.gtd.recurrence[rent] != "" {
+		t.Fatalf("stop = %d, rule %q", r.Code, x.gtd.recurrence[rent])
+	}
+	set(rent, "yearly").wantProblem(t, http.StatusUnprocessableEntity, "invalid_recurrence")
+	set(note, "daily").wantProblem(t, http.StatusConflict, "not_open")
+}
+
 func TestDecisions(t *testing.T) {
 	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
 	ctxID := uuid.New()
@@ -602,6 +633,8 @@ func TestDecisions(t *testing.T) {
 		{`{"type":"waiting","waiting_for":"Nino"}`, gtd.Waiting{For: "Nino"}},
 		{`{"type":"calendar","due_on":"2026-12-20","due_time":"14:00"}`, gtd.Calendar{DueAt: at}},
 		{`{"type":"calendar","due_on":"2026-12-20"}`, gtd.Calendar{DueAt: time.Date(2026, 12, 20, 0, 0, 0, 0, tbilisi), AllDay: true}},
+		{`{"type":"calendar","due_on":"2026-12-20","due_time":"14:00","recurrence":"weekly"}`, gtd.Calendar{DueAt: at, Recurrence: "weekly"}},
+		{`{"type":"calendar","due_on":"2026-12-20","recurrence":"monthly"}`, gtd.Calendar{DueAt: time.Date(2026, 12, 20, 0, 0, 0, 0, tbilisi), AllDay: true, Recurrence: "monthly"}},
 		{
 			`{"type":"project","outcome":"new kitchen","plan":"","first_step":{"content":"call","context_id":"` + ctxID.String() + `"}}`,
 			gtd.Project{Outcome: "new kitchen", FirstStep: "call", FirstContextID: ctxID},
@@ -620,7 +653,7 @@ func TestDecisions(t *testing.T) {
 	for _, bad := range []string{
 		`{"type":"bogus"}`, `{"type":"waiting"}`, `{"type":"waiting","waiting_for":"Nino","expected_on":"20.12"}`,
 		`{"type":"calendar"}`, `{"type":"calendar","due_on":"2026-12-20","due_time":"25:00"}`, `{"type":"calendar","due_time":"10:00"}`,
-		`{"type":"project","outcome":"x"}`,
+		`{"type":"project","outcome":"x"}`, `{"type":"calendar","due_on":"2026-12-20","recurrence":"yearly"}`,
 	} {
 		var d decisionJSON
 		if err := json.Unmarshal([]byte(bad), &d); err != nil {

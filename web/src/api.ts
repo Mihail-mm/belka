@@ -137,6 +137,7 @@ export const api = {
   board: (query: string) => call<Board>("GET", query ? `/board?${query}` : "/board"),
   item: (id: string) => call<Item>("GET", `/items/${id}`),
   add: (content: string) => call<{ id: string }>("POST", "/items", { content }),
+  setRecurrence: (id: string, recurrence: Recurrence | "") => call<void>("PUT", `/items/${id}/recurrence`, { recurrence }),
   setText: (id: string, content: string, description: string) =>
     call<void>("PUT", `/items/${id}/text`, { content, description }),
   trash: (page: number) => call<{ cards: Card[]; more: boolean }>("GET", `/trash?page=${page}`),
