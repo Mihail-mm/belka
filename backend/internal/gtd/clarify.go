@@ -44,8 +44,9 @@ type (
 	}
 	// Calendar is bound to a fixed date (AllDay) or date and time.
 	Calendar struct {
-		DueAt  time.Time
-		AllDay bool
+		DueAt      time.Time
+		AllDay     bool
+		Recurrence string
 	}
 	// Inbox sends an item back to be clarified again; only Move takes it.
 	Inbox struct{}
@@ -144,6 +145,9 @@ func validate(d Decision) error {
 			return errors.New("waiting: who is required")
 		}
 	case Calendar:
+		if !ValidRecurrence(d.Recurrence) {
+			return errors.New("calendar: invalid recurrence")
+		}
 		if d.DueAt.IsZero() {
 			return errors.New("calendar: due date is required")
 		}
@@ -184,10 +188,12 @@ func apply(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, content str
 		}
 		args = append(args, strings.TrimSpace(d.For), expectedAt)
 	case Calendar:
-		sql = `UPDATE items SET list = 'calendar', due_at = $3, due_all_day = $4,
+		sql = `UPDATE items SET list = 'calendar', due_at = $3, due_all_day = $4, recurrence = $5,
+               recurrence_day = CASE WHEN $5 = 'monthly' THEN extract(day FROM $3::timestamptz AT TIME ZONE
+                   (SELECT timezone FROM users WHERE id = $2))::smallint END,
 		       google_event_id = replace(id::text, '-', ''), google_calendar = 'belka',
 		       google_push_at = now(), updated_at = now()` + where
-		args = append(args, d.DueAt, d.AllDay)
+		args = append(args, d.DueAt, d.AllDay, d.Recurrence)
 	case Project:
 		projectID, err := uuid.NewV7()
 		if err != nil {

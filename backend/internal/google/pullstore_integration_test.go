@@ -462,3 +462,27 @@ func (f *pullFixture) count(where string) int {
 	}
 	return n
 }
+
+// A monthly item moved in Google repeats on its new day of the month.
+func TestApplyPullMovesTheMonthlyDay(t *testing.T) {
+	f := newPullFixture(t)
+	ctx := t.Context()
+	it := f.clarified("pay the rent", f.now.Add(24*time.Hour))
+	if err := f.gtd.SetRecurrence(ctx, f.user.ID, it.id, "monthly"); err != nil {
+		t.Fatal(err)
+	}
+	loc, err := time.LoadLocation(f.user.Timezone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := it.dueAt.Add(5 * 24 * time.Hour)
+	f.apply(f.batch(calendarBelka, time.Now(), RemoteEvent{ID: it.eventID, Summary: "pay the rent", Start: moved}))
+
+	var day int
+	if err := f.pool.QueryRow(ctx, `SELECT recurrence_day FROM items WHERE id = $1`, it.id).Scan(&day); err != nil {
+		t.Fatal(err)
+	}
+	if want := moved.In(loc).Day(); day != want {
+		t.Fatalf("recurrence day = %d, want %d (the day it was moved to)", day, want)
+	}
+}

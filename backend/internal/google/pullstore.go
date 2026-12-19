@@ -209,6 +209,8 @@ func insertPulled(ctx context.Context, tx pgx.Tx, b PullBatch, e RemoteEvent) er
 func updatePulled(ctx context.Context, tx pgx.Tx, userID uuid.UUID, it knownItem, e RemoteEvent) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE items SET content = $3, due_at = $4, due_all_day = $5,
+		       recurrence_day = CASE WHEN recurrence = 'monthly' THEN extract(day FROM $4::timestamptz AT TIME ZONE
+		           (SELECT timezone FROM users WHERE id = $2))::smallint END,
 		       google_meeting_url = NULLIF($6, ''), google_location = NULLIF($7, ''), google_description = NULLIF($8, ''),
 		       google_synced_at = now(), updated_at = now()
 		WHERE id = $1 AND user_id = $2`,

@@ -1,0 +1,38 @@
+package gtd
+
+import (
+	"testing"
+	"time"
+)
+
+func TestNextOccurrence(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(y int, m time.Month, d, h int) time.Time { return time.Date(y, m, d, h, 0, 0, 0, berlin) }
+	cases := []struct {
+		name      string
+		due, done time.Time
+		rule      string
+		anchor    int
+		want      time.Time
+	}{
+		{"daily, done early", at(2026, 3, 28, 9), at(2026, 3, 28, 8), "daily", 0, at(2026, 3, 29, 9)},
+		{"daily keeps the hour over DST", at(2026, 3, 28, 9), at(2026, 3, 28, 10), "daily", 0, at(2026, 3, 29, 9)},
+		{"daily, done days late", at(2026, 3, 20, 9), at(2026, 3, 28, 10), "daily", 0, at(2026, 3, 29, 9)},
+		{"daily all day", at(2026, 12, 19, 0), at(2026, 12, 19, 15), "daily", 0, at(2026, 12, 20, 0)},
+		{"weekly, done early", at(2026, 12, 21, 9), at(2026, 12, 19, 10), "weekly", 0, at(2026, 12, 28, 9)},
+		{"weekly, done late after the hour", at(2026, 12, 7, 9), at(2026, 12, 21, 10), "weekly", 0, at(2026, 12, 28, 9)},
+		{"weekly, done late before the hour", at(2026, 12, 7, 9), at(2026, 12, 21, 8), "weekly", 0, at(2026, 12, 21, 9)},
+		{"monthly from Jan 31 to Feb 28", at(2027, 1, 31, 9), at(2027, 1, 30, 9), "monthly", 31, at(2027, 2, 28, 9)},
+		{"monthly back to the 31st", at(2027, 2, 28, 9), at(2027, 2, 28, 10), "monthly", 31, at(2027, 3, 31, 9)},
+		{"monthly over the new year", at(2026, 12, 15, 0), at(2026, 12, 19, 10), "monthly", 15, at(2027, 1, 15, 0)},
+		{"monthly, done months late", at(2026, 10, 15, 9), at(2026, 12, 19, 10), "monthly", 15, at(2027, 1, 15, 9)},
+	}
+	for _, c := range cases {
+		if got := nextOccurrence(c.due, c.done, c.rule, c.anchor); !got.Equal(c.want) {
+			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
+		}
+	}
+}

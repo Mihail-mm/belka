@@ -200,6 +200,8 @@ CREATE TABLE items (
     content             text NOT NULL DEFAULT '',
     description         text,                 -- the user's own details beside the title (00017)
     trashed_at          timestamptz,          -- set exactly while list = 'trash' (00018)
+    recurrence          text NOT NULL DEFAULT '', -- '' | daily | weekly | monthly: completing makes the next occurrence (00019)
+    recurrence_day      smallint,             -- monthly: the day of the month it repeats on, set exactly when monthly
     source              text NOT NULL CHECK (source IN ('text', 'voice')),
     voice_file_id       text,
     transcription       text NOT NULL DEFAULT 'none'
