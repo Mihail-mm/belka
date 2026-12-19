@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import type { Context, Decision } from "./api";
+import type { Context, Decision, Recurrence } from "./api";
 import type { Placed } from "./Board";
 import { localDay } from "./dates";
 import { useEnv } from "./env";
@@ -97,8 +97,9 @@ function CalendarForm({ onMove }: { onMove: (d: Decision) => void }) {
   const { t, tz } = useEnv();
   const [day, setDay] = useState(localDay(new Date(), tz));
   const [time, setTime] = useState("");
+  const [repeat, setRepeat] = useState<Recurrence | "">("");
   return (
-    <Form onSubmit={() => onMove({ type: "calendar", due_on: day, due_time: time || undefined })}>
+    <Form onSubmit={() => onMove({ type: "calendar", due_on: day, due_time: time || undefined, recurrence: repeat || undefined })}>
       <label>
         {t.date}
         <input type="date" value={day} onChange={(e) => setDay(e.target.value)} required />
@@ -106,6 +107,15 @@ function CalendarForm({ onMove }: { onMove: (d: Decision) => void }) {
       <label>
         {t.time}
         <input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+      </label>
+      <label>
+        {t.repeat}
+        <select value={repeat} onChange={(e) => setRepeat(e.target.value as Recurrence | "")}>
+          <option value="">{t.once}</option>
+          {Object.entries(t.frequency).map(([rule, label]) => (
+            <option key={rule} value={rule}>{label}</option>
+          ))}
+        </select>
       </label>
     </Form>
   );

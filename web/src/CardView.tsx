@@ -83,6 +83,7 @@ function Meta({ placed: { card, list }, now }: { placed: Shown; now: Date }) {
     return (
       <div className={`meta ${isOverdue(card, tz, now) ? "warn" : ""}`}>
         {isOverdue(card, tz, now) && "⚠ "}🗓 {formatDue(card, locale, tz, now)}
+        {card.recurrence && ` · ↻ ${t.frequency[card.recurrence]}`}
       </div>
     );
   }

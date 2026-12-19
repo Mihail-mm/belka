@@ -282,7 +282,8 @@ func (h *Handlers) answerInput(ctx context.Context, u identity.User, d Dialog, t
 		if err != nil {
 			return Response{}, fmt.Errorf("load timezone %q: %w", u.Timezone, err)
 		}
-		dueAt, allDay, err := parseDue(text, h.now(), loc)
+		date, rule := splitRecurrence(text)
+		dueAt, allDay, err := parseDue(date, h.now(), loc)
 		switch {
 		case errors.Is(err, errBadDate):
 			return send(promptFor(u, i18n.BadDate)), nil
@@ -291,7 +292,7 @@ func (h *Handlers) answerInput(ctx context.Context, u identity.User, d Dialog, t
 		case err != nil:
 			return Response{}, err
 		}
-		return h.finishInput(ctx, u, item, gtd.Calendar{DueAt: dueAt, AllDay: allDay}, i18n.DestCalendar)
+		return h.finishInput(ctx, u, item, gtd.Calendar{DueAt: dueAt, AllDay: allDay, Recurrence: rule}, i18n.DestCalendar)
 	case stepOutcome:
 		d.Outcome, d.Step = text, stepPlan
 		return h.saveAndAsk(ctx, u, d, i18n.AskPlan)
@@ -325,6 +326,19 @@ func (h *Handlers) saveAndAsk(ctx context.Context, u identity.User, d Dialog, pr
 	return send(promptFor(u, prompt)), nil
 }
 
+func splitRecurrence(text string) (string, string) {
+	date, suffix, _ := strings.Cut(text, ",")
+	switch strings.ToLower(strings.TrimSpace(suffix)) {
+	case "каждый день", "ежедневно", "daily":
+		return date, "daily"
+	case "каждую неделю", "еженедельно", "weekly":
+		return date, "weekly"
+	case "каждый месяц", "ежемесячно", "monthly":
+		return date, "monthly"
+	}
+	return text, ""
+}
+
 // finishInput applies a decision reached through a free-text answer.
 func (h *Handlers) finishInput(ctx context.Context, u identity.User, item gtd.Item, decision gtd.Decision, dest i18n.Key) (Response, error) {
 	if err := h.dialogs.Clear(ctx, u.ID); err != nil {
@@ -343,7 +357,11 @@ func (h *Handlers) decide(ctx context.Context, u identity.User, item gtd.Item, d
 	if err != nil {
 		return Response{}, err
 	}
-	moved := Reply{Text: fmt.Sprintf(i18n.T(u.Locale, i18n.Moved), shown(item.Content), i18n.T(u.Locale, dest))}
+	destination := i18n.T(u.Locale, dest)
+	if c, ok := decision.(gtd.Calendar); ok && c.Recurrence != "" {
+		destination += " · ↻ " + recurrenceLabel(u.Locale, c.Recurrence)
+	}
+	moved := Reply{Text: fmt.Sprintf(i18n.T(u.Locale, i18n.Moved), shown(item.Content), destination)}
 	next, err := h.nextInboxItem(ctx, u)
 	if err != nil {
 		return Response{}, err

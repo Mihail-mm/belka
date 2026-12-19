@@ -288,6 +288,9 @@ func entryLine(u identity.User, v view, e gtd.Entry, now time.Time, loc *time.Lo
 		return content + " · " + formatDate(e.TrashedAt, false, now, loc)
 	case viewCalendar:
 		line := formatDate(e.DueAt, !e.DueAllDay, now, loc) + " — " + content
+		if e.Recurrence != "" {
+			line += " · ↻ " + recurrenceLabel(u.Locale, e.Recurrence)
+		}
 		if !e.ReadOnly && overdue(e, now, loc) { // a past Google event needs no action
 			return "⚠ " + line
 		}
@@ -295,6 +298,18 @@ func entryLine(u identity.User, v view, e gtd.Entry, now time.Time, loc *time.Lo
 	default:
 		return content
 	}
+}
+
+func recurrenceLabel(locale i18n.Locale, rule string) string {
+	switch rule {
+	case "daily":
+		return i18n.T(locale, i18n.RepeatDaily)
+	case "weekly":
+		return i18n.T(locale, i18n.RepeatWeekly)
+	case "monthly":
+		return i18n.T(locale, i18n.RepeatMonthly)
+	}
+	return ""
 }
 
 // formatDate shows t as DD.MM[.YYYY][ HH:MM] in loc; the year only if it is not the current one.

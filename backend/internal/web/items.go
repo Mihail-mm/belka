@@ -108,6 +108,7 @@ type decisionJSON struct {
 	ContextID  uuid.UUID `json:"context_id"`
 	WaitingFor string    `json:"waiting_for"`
 	ExpectedOn string    `json:"expected_on"`
+	Recurrence string    `json:"recurrence"`
 	DueOn      string    `json:"due_on"`
 	DueTime    string    `json:"due_time"`
 	Outcome    string    `json:"outcome"`
@@ -165,18 +166,21 @@ func (d decisionJSON) waiting(loc *time.Location) (gtd.Decision, error) {
 }
 
 func (d decisionJSON) calendar(loc *time.Location) (gtd.Decision, error) {
+	if !gtd.ValidRecurrence(d.Recurrence) {
+		return nil, errors.New("invalid recurrence")
+	}
 	if d.DueTime == "" {
 		day, err := time.ParseInLocation(time.DateOnly, d.DueOn, loc)
 		if err != nil {
 			return nil, errors.New("due_on must be a date like 2026-12-20")
 		}
-		return gtd.Calendar{DueAt: day, AllDay: true}, nil
+		return gtd.Calendar{DueAt: day, AllDay: true, Recurrence: d.Recurrence}, nil
 	}
 	at, err := time.ParseInLocation(time.DateOnly+" 15:04", d.DueOn+" "+d.DueTime, loc)
 	if err != nil {
 		return nil, errors.New("due_on and due_time must be like 2026-12-20 and 10:00")
 	}
-	return gtd.Calendar{DueAt: at}, nil
+	return gtd.Calendar{DueAt: at, Recurrence: d.Recurrence}, nil
 }
 
 // setText replaces an item's title and description: {"content": "…", "description": "…"}.

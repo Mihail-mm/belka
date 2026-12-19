@@ -28,6 +28,7 @@ type cardJSON struct {
 	ContextName       string     `json:"context_name,omitempty"`
 	ProjectTitle      string     `json:"project_title,omitempty"`
 	DueAt             *time.Time `json:"due_at"`
+	Recurrence        string     `json:"recurrence,omitempty"`
 	DueAllDay         bool       `json:"due_all_day"`
 	ReadOnly          bool       `json:"read_only"`
 	MeetingURL        string     `json:"meeting_url,omitempty"`
@@ -77,7 +78,7 @@ func (s *Server) mediaOf(userID, itemID uuid.UUID, n int, m gtd.Media) mediaJSON
 func (s *Server) card(userID uuid.UUID, e gtd.Entry) cardJSON {
 	c := cardJSON{
 		ID: e.ID, Content: e.Content, ContextName: e.ContextName, ProjectTitle: e.ProjectTitle,
-		DueAt: optionalTime(e.DueAt), DueAllDay: e.DueAllDay, ReadOnly: e.ReadOnly, MeetingURL: e.MeetingURL,
+		DueAt: optionalTime(e.DueAt), DueAllDay: e.DueAllDay, Recurrence: e.Recurrence, ReadOnly: e.ReadOnly, MeetingURL: e.MeetingURL,
 		WaitingFor: e.WaitingFor, WaitingSince: optionalTime(e.WaitingSince),
 		WaitingExpectedAt: optionalTime(e.WaitingExpectedAt), Comments: e.Comments, Tags: e.Tags,
 	}

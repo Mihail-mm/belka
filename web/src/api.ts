@@ -1,5 +1,7 @@
 // The board's HTTP API (docs/design/api.md, "Board").
 
+export type Recurrence = "daily" | "weekly" | "monthly";
+
 export type ListName = "inbox" | "next" | "waiting" | "calendar" | "someday" | "notes";
 
 export interface Media {
@@ -15,6 +17,7 @@ export interface Card {
   project_title?: string;
   due_at: string | null;
   due_all_day: boolean;
+  recurrence?: Recurrence;
   read_only: boolean;
   meeting_url?: string; // the video call of the Google event the card was pulled from
   waiting_for?: string;
@@ -86,7 +89,7 @@ export type Decision =
   | { type: "inbox" | "trash" | "note" | "someday" | "done_now" }
   | { type: "next"; context_id: string }
   | { type: "waiting"; waiting_for: string; expected_on?: string }
-  | { type: "calendar"; due_on: string; due_time?: string }
+  | { type: "calendar"; due_on: string; due_time?: string; recurrence?: Recurrence }
   | { type: "project"; outcome: string; plan: string; first_step: { content: string; context_id: string } };
 
 // ApiError carries the stable code of an RFC 9457 problem.

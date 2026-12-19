@@ -66,7 +66,7 @@ func resetToInbox(ctx context.Context, tx pgx.Tx, userID, itemID uuid.UUID, keep
 	if _, err := tx.Exec(ctx, `
 		UPDATE items SET list = 'inbox', trashed_at = NULL, context_id = NULL,
 		       project_id = CASE WHEN $3 THEN project_id END,
-		       due_at = NULL, due_all_day = false,
+		       due_at = NULL, recurrence = '', recurrence_day = NULL, due_all_day = false,
 		       waiting_for = NULL, waiting_since = NULL, waiting_expected_at = NULL,
 		       google_push_at = CASE WHEN google_calendar = 'belka' THEN now() ELSE google_push_at END,
 		       google_push_attempts = 0, updated_at = now()
