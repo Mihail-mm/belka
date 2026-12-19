@@ -486,3 +486,44 @@ func TestApplyPullMovesTheMonthlyDay(t *testing.T) {
 		t.Fatalf("recurrence day = %d, want %d (the day it was moved to)", day, want)
 	}
 }
+
+// A short month clamps the occurrence's date, not the series' day.
+func TestApplyPullKeepsTheMonthlyDayOnSameLocalDate(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		shift       time.Duration
+		description string
+	}{
+		{name: "description edit", description: "Updated in Google"},
+		{name: "time edit", shift: 2 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPullFixture(t)
+			ctx := t.Context()
+			loc, err := time.LoadLocation(f.user.Timezone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			it := f.clarified("pay the rent", time.Date(2027, time.February, 28, 9, 0, 0, 0, loc))
+			if _, err := f.pool.Exec(ctx,
+				`UPDATE items SET recurrence = 'monthly', recurrence_day = 31 WHERE id = $1`, it.id,
+			); err != nil {
+				t.Fatal(err)
+			}
+
+			if !f.apply(f.batch(calendarBelka, time.Now(), RemoteEvent{
+				ID: it.eventID, Summary: it.content, Start: it.dueAt.Add(tc.shift), Description: tc.description,
+			})) {
+				t.Fatal("pull did not apply the edit")
+			}
+
+			var day int
+			if err := f.pool.QueryRow(ctx, `SELECT recurrence_day FROM items WHERE id = $1`, it.id).Scan(&day); err != nil {
+				t.Fatal(err)
+			}
+			if day != 31 {
+				t.Fatalf("recurrence day = %d, want 31", day)
+			}
+		})
+	}
+}
