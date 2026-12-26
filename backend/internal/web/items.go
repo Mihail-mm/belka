@@ -211,12 +211,16 @@ func (s *Server) setRecurrence(w http.ResponseWriter, r *http.Request, sess Sess
 		return
 	}
 	var body struct {
-		Recurrence string `json:"recurrence"`
+		Recurrence *string `json:"recurrence"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	if err := s.gtd.SetRecurrence(r.Context(), sess.User.ID, id, body.Recurrence); err != nil {
+	if body.Recurrence == nil {
+		s.fail(w, r, gtd.ErrBadRecurrence)
+		return
+	}
+	if err := s.gtd.SetRecurrence(r.Context(), sess.User.ID, id, *body.Recurrence); err != nil {
 		s.fail(w, r, err)
 		return
 	}

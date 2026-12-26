@@ -5,6 +5,22 @@ import (
 	"time"
 )
 
+func TestWeeklySpringGap(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Date(2026, 3, 1, 2, 30, 0, 0, loc)
+	gap := nextOccurrence(due, due, due, "weekly", 0)
+	if want := time.Date(2026, 3, 8, 3, 30, 0, 0, loc); !gap.Equal(want) {
+		t.Fatalf("got %v, want %v", gap, want)
+	}
+	next := nextOccurrence(gap, gap, due, "weekly", 0)
+	if want := time.Date(2026, 3, 15, 2, 30, 0, 0, loc); !next.Equal(want) {
+		t.Fatalf("got %v, want %v", next, want)
+	}
+}
+
 func TestNextOccurrence(t *testing.T) {
 	berlin, err := time.LoadLocation("Europe/Berlin")
 	if err != nil {
@@ -31,7 +47,7 @@ func TestNextOccurrence(t *testing.T) {
 		{"monthly, done months late", at(2026, 10, 15, 9), at(2026, 12, 19, 10), "monthly", 15, at(2027, 1, 15, 9)},
 	}
 	for _, c := range cases {
-		if got := nextOccurrence(c.due, c.done, c.rule, c.anchor); !got.Equal(c.want) {
+		if got := nextOccurrence(c.due, c.done, c.due, c.rule, c.anchor); !got.Equal(c.want) {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
 	}

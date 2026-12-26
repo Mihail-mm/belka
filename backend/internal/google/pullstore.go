@@ -209,6 +209,7 @@ func insertPulled(ctx context.Context, tx pgx.Tx, b PullBatch, e RemoteEvent) er
 func updatePulled(ctx context.Context, tx pgx.Tx, userID uuid.UUID, it knownItem, e RemoteEvent) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE items SET content = $3, due_at = $4, due_all_day = $5,
+		       recurrence_time = CASE WHEN items.due_at = $4 AND items.due_all_day = $5 THEN recurrence_time END,
 		       recurrence_day = CASE WHEN recurrence = 'monthly'
 		           AND (items.due_at AT TIME ZONE u.timezone)::date <> ($4::timestamptz AT TIME ZONE u.timezone)::date
 		           THEN extract(day FROM $4::timestamptz AT TIME ZONE u.timezone)::smallint ELSE recurrence_day END,

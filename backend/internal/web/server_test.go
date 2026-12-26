@@ -609,6 +609,12 @@ func TestSetRecurrence(t *testing.T) {
 	if r := set(rent, "monthly"); r.Code != http.StatusNoContent || x.gtd.recurrence[rent] != "monthly" {
 		t.Fatalf("set = %d, rule %q", r.Code, x.gtd.recurrence[rent])
 	}
+	for _, body := range []string{`{}`, `null`, `{"recurrence":null}`} {
+		x.do("PUT", "/api/v1/items/"+rent.String()+"/recurrence", x.token, json.RawMessage(body)).wantProblem(t, http.StatusUnprocessableEntity, "invalid_recurrence")
+		if x.gtd.recurrence[rent] != "monthly" {
+			t.Fatalf("%s changed the rule", body)
+		}
+	}
 	if r := set(rent, ""); r.Code != http.StatusNoContent || x.gtd.recurrence[rent] != "" {
 		t.Fatalf("stop = %d, rule %q", r.Code, x.gtd.recurrence[rent])
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Mihail-mm/belka/backend/internal/postgres/postgrestest"
+	"github.com/Mihail-mm/belka/backend/internal/settings"
 )
 
 // openCalendar returns the user's open calendar items with their recurrence, by due time.
@@ -96,6 +97,69 @@ func TestCompletingARecurringItemMakesTheNext(t *testing.T) {
 	}
 	if ids, _, _ := openCalendar(t, pool, user); len(ids) != 1 {
 		t.Fatalf("a one-off item repeated: %v", ids)
+	}
+}
+
+func TestRecurrenceSchedule(t *testing.T) {
+	pool := postgrestest.Open(t)
+	s := NewService(pool, &wakes{})
+	prefs := settings.NewService(pool, &wakes{})
+	ctx := t.Context()
+	year := time.Now().Year() + 1
+	// Use a common year with Berlin's spring transition on March 28.
+	for time.Date(year, 3, 0, 0, 0, 0, 0, time.UTC).Day() != 28 ||
+		time.Date(year, 3, 28, 0, 0, 0, 0, time.UTC).Weekday() != time.Sunday {
+		year++
+	}
+	for _, tc := range []struct {
+		name, zone, rule, changeZone string
+		month                        time.Month
+		day, hour                    int
+		want                         []string
+	}{
+		{"repeat monthly PUT", "Asia/Tbilisi", "monthly", "", 1, 31, 9, []string{"02-28 09:30", "03-31 09:30"}},
+		{"timezone crosses midnight", "Asia/Tbilisi", "monthly", "Europe/Moscow", 1, 15, 0, []string{"02-14 23:30"}},
+		{"timezone keeps clamped day", "Asia/Tbilisi", "monthly", "Europe/Moscow", 1, 31, 9, []string{"02-28 09:30", "03-31 08:30"}},
+		{"spring gap", "Europe/Berlin", "daily", "", 3, 27, 2, []string{"03-28 03:30", "03-29 02:30"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := newUser(t, pool)
+			if err := prefs.SetTimezone(ctx, user, tc.zone); err != nil {
+				t.Fatal(err)
+			}
+			loc, err := time.LoadLocation(tc.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := clarified(t, s, user, "rent", Calendar{DueAt: time.Date(year, tc.month, tc.day, tc.hour, 30, 0, 0, loc), Recurrence: tc.rule})
+			for i, want := range tc.want {
+				if tc.changeZone != "" && i == len(tc.want)-1 {
+					if err := prefs.SetTimezone(ctx, user, tc.changeZone); err != nil {
+						t.Fatal(err)
+					}
+					loc, err = time.LoadLocation(tc.changeZone)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				if i == 1 && tc.rule == "monthly" && tc.changeZone == "" {
+					if err := s.SetRecurrence(ctx, user, id, "monthly"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := s.Complete(ctx, user, id); err != nil {
+					t.Fatal(err)
+				}
+				ids, _, due := openCalendar(t, pool, user)
+				if len(ids) != 1 {
+					t.Fatalf("open items = %v", ids)
+				}
+				if got := due[0].In(loc).Format("01-02 15:04"); got != want {
+					t.Fatalf("got %s, want %s", got, want)
+				}
+				id = ids[0]
+			}
+		})
 	}
 }
 
