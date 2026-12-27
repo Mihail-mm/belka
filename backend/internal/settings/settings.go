@@ -70,6 +70,17 @@ func (s *Service) SetTimezone(ctx context.Context, userID uuid.UUID, timezone st
 			return fmt.Errorf("move all-day items: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `
+			UPDATE items SET recurrence_time = NULL,
+			    recurrence_day = CASE WHEN recurrence = 'monthly'
+			        AND (due_at AT TIME ZONE $2)::date <> (due_at AT TIME ZONE $3)::date
+			        THEN extract(day FROM due_at AT TIME ZONE $3)::smallint ELSE recurrence_day END
+			WHERE user_id = $1 AND list = 'calendar' AND completed_at IS NULL
+			  AND NOT due_all_day AND recurrence <> '' AND $2::text <> $3::text`,
+			userID, old, timezone,
+		); err != nil {
+			return fmt.Errorf("move recurrence anchors: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
 			UPDATE reminders r
 			SET fire_at = ((i.due_at AT TIME ZONE $2)::date + time '09:00') AT TIME ZONE $2
 			FROM items i

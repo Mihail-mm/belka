@@ -69,6 +69,10 @@ const (
 	DeleteForeverButton  Key = "delete_forever_button"
 	GooglePushPending    Key = "google_push_pending"
 	AskTitle             Key = "ask_title"
+	RepeatDaily          Key = "repeat_daily"
+	RepeatWeekly         Key = "repeat_weekly"
+	RepeatMonthly        Key = "repeat_monthly"
+	RepeatStopped        Key = "repeat_stopped" // format: item content
 	AskDate              Key = "ask_date"
 	BadDate              Key = "bad_date"
 	PastDate             Key = "past_date"
@@ -340,7 +344,11 @@ var catalog = map[Locale]map[Key]string{
 		DeleteForeverButton:  "✕ Удалить навсегда",
 		GooglePushPending:    "Событие ещё удаляется из Google Календаря — попробуйте через минуту.",
 		AskTitle:             "Напишите короткое название. Остальной текст уйдёт в описание.",
-		AskDate:              "Когда? Напишите дату: 25.12 или 25.12 14:30",
+		RepeatDaily:          "каждый день",
+		RepeatWeekly:         "каждую неделю",
+		RepeatMonthly:        "каждый месяц",
+		RepeatStopped:        "✕↻ «%s» больше не повторяется.",
+		AskDate:              "Когда? Напишите дату: 25.12 или 25.12 14:30. Для повтора добавьте через запятую «каждый день», «каждую неделю» или «каждый месяц». Например: 25.12 14:30, каждую неделю. Следующая задача появится после выполнения.",
 		BadDate:              "Не понял дату. Напишите так: 25.12 или 25.12 14:30",
 		PastDate:             "Эта дата уже прошла. Напишите будущую.",
 		AskExpected:          "К какому дню ждёте ответ?",
@@ -571,7 +579,11 @@ var catalog = map[Locale]map[Key]string{
 		DeleteForeverButton:  "✕ Delete for good",
 		GooglePushPending:    "The event is still being deleted from Google Calendar — try again in a minute.",
 		AskTitle:             "Type a short title. The rest of the text goes to the description.",
-		AskDate:              "When? Type a date as day.month: 25.12 or 25.12 14:30",
+		RepeatDaily:          "daily",
+		RepeatWeekly:         "weekly",
+		RepeatMonthly:        "monthly",
+		RepeatStopped:        "✕↻ “%s” no longer repeats.",
+		AskDate:              "When? Type 25.12 or 25.12 14:30. To repeat, add daily, weekly or monthly after a comma. Example: 25.12 14:30, weekly. The next task appears on completion.",
 		BadDate:              "I didn't get the date. Type it as day.month: 25.12 or 25.12 14:30",
 		PastDate:             "That date has passed. Type a future one.",
 		AskExpected:          "By when do you expect it?",

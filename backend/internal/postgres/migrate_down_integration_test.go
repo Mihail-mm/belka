@@ -387,3 +387,28 @@ func TestTrashedAtMigrationRollsBack(t *testing.T) {
 		t.Fatalf("migrate up after rollback: %v", err)
 	}
 }
+
+func TestRecurrenceMigrationRollsBack(t *testing.T) {
+	pool, provider := freshSchema(t)
+	ctx := t.Context()
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO users (id, locale) VALUES ('00000000-0000-7000-8000-000000000001', 'en');
+		INSERT INTO items (id, user_id, list, content, source, due_at, recurrence, recurrence_day) VALUES
+			('00000000-0000-7000-8000-000000000002', '00000000-0000-7000-8000-000000000001', 'calendar', 'rent', 'text',
+			 now(), 'monthly', 31);`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE items SET recurrence_day = NULL`); err == nil {
+		t.Fatal("a monthly item without its day was accepted")
+	}
+	if _, err := provider.DownTo(ctx, 18); err != nil {
+		t.Fatalf("roll back to 00018: %v", err)
+	}
+	if err := Migrate(ctx, pool); err != nil {
+		t.Fatalf("migrate up after rollback: %v", err)
+	}
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type Item, type Media, type Property as CardProperty } from "./api";
+import { api, type Item, type Media, type Property as CardProperty, type Recurrence } from "./api";
 import type { Placed, Shown } from "./Board";
 import { dayPassed, formatDay, formatDue, isOverdue } from "./dates";
 import { useEnv } from "./env";
@@ -34,6 +34,10 @@ export function CardDialog({ placed, tagOptions, propertyOptions, actions, onClo
       .setProperties(placed.card.id, properties)
       .then((r) => setItem((it) => it && { ...it, properties: r.properties }), onError);
 
+  const [recurrence, setRecurrence] = useState<Recurrence | "">(placed.card.recurrence ?? "");
+  const changeRecurrence = (rule: Recurrence | "") =>
+    api.setRecurrence(placed.card.id, rule).then(() => setRecurrence(rule), onError);
+
   const openInTelegram = () => api.sendMedia(placed.card.id).then(() => setSent(true), onError);
 
   return (
@@ -58,6 +62,22 @@ export function CardDialog({ placed, tagOptions, propertyOptions, actions, onClo
           {item && (
             <>
               <dl className="props">
+                {placed.list === "calendar" && !placed.card.read_only && (
+                  <Property
+                    icon="↻"
+                    label={t.repeat}
+                    value={
+                      <select value={recurrence} onChange={(e) => void changeRecurrence(e.target.value as Recurrence | "")}>
+                        <option value="">{t.once}</option>
+                        {Object.entries(t.frequency).map(([rule, label]) => (
+                          <option key={rule} value={rule}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    }
+                  />
+                )}
                 <Property icon="#" label={t.props.tags} value={<TagsEditor tags={item.tags} options={tagOptions} onChange={setTags} />} />
               </dl>
               <CustomProperties properties={item.properties} options={propertyOptions} onChange={setProperties} />

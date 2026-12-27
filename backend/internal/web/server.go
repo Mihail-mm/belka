@@ -46,6 +46,7 @@ type GTD interface {
 	ListPage(ctx context.Context, userID uuid.UUID, list gtd.List, page, size int) ([]gtd.Entry, bool, error)
 	Restore(ctx context.Context, userID, itemID uuid.UUID) error
 	DeleteForever(ctx context.Context, userID, itemID uuid.UUID) error
+	SetRecurrence(ctx context.Context, userID, itemID uuid.UUID, rule string) error
 	SetText(ctx context.Context, userID, itemID uuid.UUID, title, description string) error
 	SetTags(ctx context.Context, userID, itemID uuid.UUID, tags []string) ([]string, error)
 	ItemProperties(ctx context.Context, userID, itemID uuid.UUID) ([]gtd.Property, error)
@@ -115,6 +116,7 @@ func (s *Server) Routes(mux interface{ Handle(string, http.Handler) }) {
 	signedIn("GET /api/v1/items/{id}", s.item)
 	signedIn("POST /api/v1/items", s.addItem)
 	signedIn("PUT /api/v1/items/{id}/text", s.setText)
+	signedIn("PUT /api/v1/items/{id}/recurrence", s.setRecurrence)
 	signedIn("POST /api/v1/items/{id}/complete", s.completeItem)
 	signedIn("GET /api/v1/trash", s.trash)
 	signedIn("POST /api/v1/items/{id}/restore", s.restoreItem)
@@ -172,6 +174,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		problem(w, http.StatusUnprocessableEntity, "invalid_property", err.Error())
 	case errors.Is(err, gtd.ErrNotOpen):
 		problem(w, http.StatusConflict, "not_open", "The item is already done or deleted.")
+	case errors.Is(err, gtd.ErrBadRecurrence):
+		problem(w, http.StatusUnprocessableEntity, "invalid_recurrence", err.Error())
 	case errors.Is(err, gtd.ErrNotInTrash):
 		problem(w, http.StatusConflict, "not_in_trash", "The item is not in the trash.")
 	case errors.Is(err, gtd.ErrPushPending):

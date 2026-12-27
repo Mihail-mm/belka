@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Mihail-mm/belka/backend/internal/gtd"
 )
 
 // Errors returned by parseDue.
@@ -38,39 +40,27 @@ func parseDue(text string, now time.Time, loc *time.Location) (dueAt time.Time, 
 	}
 
 	now = now.In(loc)
-	build := func(year int) (time.Time, error) {
-		t := time.Date(year, time.Month(month), day, hour, minute, 0, 0, loc)
-		// time.Date normalizes 31.02 to 03.03 — reject such dates.
-		if t.Day() != day || int(t.Month()) != month {
-			return time.Time{}, errBadDate
-		}
-		return t, nil
-	}
-	isPast := func(t time.Time) bool {
-		if allDay {
-			today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-			return t.Before(today)
-		}
-		return t.Before(now)
-	}
-
+	first, last := now.Year(), now.Year()+4 // Include the next leap year for 29.02.
 	if m[3] != "" {
-		year, _ := strconv.Atoi(m[3])
-		t, err := build(year)
-		if err != nil {
-			return time.Time{}, false, err
-		}
-		if isPast(t) {
-			return time.Time{}, false, errPastDate
-		}
-		return t, allDay, nil
+		first, _ = strconv.Atoi(m[3])
+		last = first
 	}
-
-	// No year: the nearest future occurrence. Four years cover 29.02.
-	for year := now.Year(); year <= now.Year()+4; year++ {
-		if t, err := build(year); err == nil && !isPast(t) {
-			return t, allDay, nil
+	for year := first; year <= last; year++ {
+		wall := time.Date(year, time.Month(month), day, hour, minute, 0, 0, time.UTC)
+		if wall.Day() != day || int(wall.Month()) != month {
+			continue
 		}
+		at, exact := gtd.LocalTime(wall, loc)
+		if at.Before(now) && !(allDay && at.Year() == now.Year() && at.YearDay() == now.YearDay()) {
+			if m[3] != "" {
+				return time.Time{}, false, errPastDate
+			}
+			continue
+		}
+		if !exact && !allDay {
+			return time.Time{}, false, errBadDate
+		}
+		return at, allDay, nil
 	}
 	return time.Time{}, false, errBadDate
 }

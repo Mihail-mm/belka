@@ -21,12 +21,13 @@ type Entry struct {
 	ContextName  string    // next
 	ProjectTitle string    // next: a project's step
 	DueAt        time.Time // calendar
-	DueAllDay    bool      // calendar
-	ReadOnly     bool      // calendar: an event of the user's main Google calendar
-	MeetingURL   string    // calendar: the video call of the Google event it was pulled from
-	Location     string    // calendar: the place of that event
-	Cover        *Media    // the item's first photo or video; nil without media
-	Comments     int       // how many comments the item has
+	Recurrence   string
+	DueAllDay    bool   // calendar
+	ReadOnly     bool   // calendar: an event of the user's main Google calendar
+	MeetingURL   string // calendar: the video call of the Google event it was pulled from
+	Location     string // calendar: the place of that event
+	Cover        *Media // the item's first photo or video; nil without media
+	Comments     int    // how many comments the item has
 	Tags         []string
 	WaitingFor   string    // waiting
 	WaitingSince time.Time // waiting
@@ -72,7 +73,7 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.id, i.content, coalesce(c.name, ''), coalesce(p.title, ''),
-		       i.due_at, i.due_all_day, i.google_calendar IS NOT DISTINCT FROM 'primary', coalesce(i.google_meeting_url, ''),
+		       i.due_at, i.due_all_day, i.recurrence, i.google_calendar IS NOT DISTINCT FROM 'primary', coalesce(i.google_meeting_url, ''),
 		       coalesce(i.google_location, ''), m.kind, m.file_id, coalesce(m.thumb_file_id, ''),
 		       (SELECT count(*) FROM item_comments WHERE item_id = i.id),
 		       coalesce((SELECT array_agg(tag ORDER BY tag) FROM item_tags WHERE item_id = i.id), '{}'),
@@ -101,7 +102,7 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 			coverKind, coverFile   *string
 			coverThumb             string
 		)
-		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.ReadOnly, &e.MeetingURL,
+		err := row.Scan(&e.ID, &e.Content, &e.ContextName, &e.ProjectTitle, &due, &e.DueAllDay, &e.Recurrence, &e.ReadOnly, &e.MeetingURL,
 			&e.Location, &coverKind, &coverFile, &coverThumb, &e.Comments, &e.Tags, &e.WaitingFor, &waiting, &expected, &trashed)
 		if coverKind != nil {
 			e.Cover = &Media{Kind: *coverKind, FileID: *coverFile, ThumbFileID: coverThumb}
@@ -135,18 +136,20 @@ func (s *Service) entryPage(ctx context.Context, userID uuid.UUID, list List, du
 // Returns ErrNotOpen if there is no such open item. An event of the user's main
 // Google calendar is read-only and cannot be completed.
 func (s *Service) Complete(ctx context.Context, userID, itemID uuid.UUID) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `
+	var repeat string
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
 			UPDATE items SET completed_at = now(), updated_at = now(),
 			       google_push_at = CASE WHEN list = 'calendar' THEN now() ELSE google_push_at END
 			WHERE id = $1 AND user_id = $2 AND completed_at IS NULL
 			  AND list IN ('next', 'waiting', 'calendar')
-			  AND google_calendar IS DISTINCT FROM 'primary'`, itemID, userID)
+			  AND google_calendar IS DISTINCT FROM 'primary'
+            RETURNING recurrence`, itemID, userID).Scan(&repeat)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotOpen
+		}
 		if err != nil {
 			return fmt.Errorf("complete item: %w", err)
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotOpen
 		}
 		if _, err := tx.Exec(ctx,
 			`DELETE FROM reminders WHERE item_id = $1 AND user_id = $2 AND sent_at IS NULL`, itemID, userID,
@@ -156,8 +159,15 @@ func (s *Service) Complete(ctx context.Context, userID, itemID uuid.UUID) error 
 		if _, err := tx.Exec(ctx, stopTimerSQL+` AND item_id = $2`, userID, itemID); err != nil {
 			return fmt.Errorf("stop timer: %w", err)
 		}
+		if repeat != "" {
+			return repeatItem(ctx, tx, userID, itemID, repeat)
+		}
 		return nil
 	})
+	if err == nil && repeat != "" {
+		s.scheduler.Wake()
+	}
+	return err
 }
 
 // ProjectSummary is an active project with the number of its open next actions.
