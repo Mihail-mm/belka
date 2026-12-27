@@ -57,6 +57,21 @@ func (s *Service) SetRecurrence(ctx context.Context, userID, itemID uuid.UUID, r
 	})
 }
 
+// LocalTime interprets the calendar fields of a UTC wall clock in loc.
+// For a missing time it returns the time shifted forward by the gap and false.
+func LocalTime(wall time.Time, loc *time.Location) (time.Time, bool) {
+	y, m, d := wall.Date()
+	h, min, sec := wall.Clock()
+	at := time.Date(y, m, d, h, min, sec, wall.Nanosecond(), loc)
+	// Go can normalize a missing time backwards, even into the previous day.
+	_, offset := at.Zone()
+	delta := wall.Sub(at.Add(time.Duration(offset) * time.Second))
+	if delta > 0 {
+		at = at.Add(delta)
+	}
+	return at, delta == 0
+}
+
 // Advance in local calendar days so a DST change doesn't shift the scheduled hour.
 func nextOccurrence(due, now, clock time.Time, rule string, anchor int) time.Time {
 	after := now
@@ -73,15 +88,10 @@ func nextOccurrence(due, now, clock time.Time, rule string, anchor int) time.Tim
 			// Keep the original day across short months (Jan 31 → Feb 28 → Mar 31).
 			d = min(anchor, time.Date(y, m+1, 0, 12, 0, 0, 0, due.Location()).Day())
 		}
-		next := time.Date(y, m, d, h, minute, sec, clock.Nanosecond(), due.Location())
-		// Go may normalize a missing local hour backwards (e.g. New York).
-		if next.Hour()*60+next.Minute() < h*60+minute {
-			_, end := next.ZoneBounds()
-			_, before := next.Zone()
-			_, afterGap := end.Zone()
-			next = next.Add(time.Duration(afterGap-before) * time.Second)
-		}
-		if next.After(after) {
+		wall := time.Date(y, m, d, h, minute, sec, clock.Nanosecond(), time.UTC)
+		next, _ := LocalTime(wall, due.Location())
+		// During a fall-back the same wall time can occur twice on the due date.
+		if next.After(after) && (next.Year() != due.Year() || next.YearDay() != due.YearDay()) {
 			return next
 		}
 		switch rule {

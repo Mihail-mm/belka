@@ -170,15 +170,20 @@ func (d decisionJSON) calendar(loc *time.Location) (gtd.Decision, error) {
 		return nil, errors.New("invalid recurrence")
 	}
 	if d.DueTime == "" {
-		day, err := time.ParseInLocation(time.DateOnly, d.DueOn, loc)
+		day, err := time.Parse(time.DateOnly, d.DueOn)
 		if err != nil {
 			return nil, errors.New("due_on must be a date like 2026-12-20")
 		}
-		return gtd.Calendar{DueAt: day, AllDay: true, Recurrence: d.Recurrence}, nil
+		at, _ := gtd.LocalTime(day, loc)
+		return gtd.Calendar{DueAt: at, AllDay: true, Recurrence: d.Recurrence}, nil
 	}
-	at, err := time.ParseInLocation(time.DateOnly+" 15:04", d.DueOn+" "+d.DueTime, loc)
+	wall, err := time.Parse(time.DateOnly+" 15:04", d.DueOn+" "+d.DueTime)
 	if err != nil {
 		return nil, errors.New("due_on and due_time must be like 2026-12-20 and 10:00")
+	}
+	at, exact := gtd.LocalTime(wall, loc)
+	if !exact {
+		return nil, errors.New("due_time does not exist on this date in your timezone")
 	}
 	return gtd.Calendar{DueAt: at, Recurrence: d.Recurrence}, nil
 }

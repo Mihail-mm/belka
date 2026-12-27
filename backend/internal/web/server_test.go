@@ -622,6 +622,17 @@ func TestSetRecurrence(t *testing.T) {
 	set(note, "daily").wantProblem(t, http.StatusConflict, "not_open")
 }
 
+func TestCalendarSpringGap(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := decisionJSON{DueOn: "2027-03-28", DueTime: "02:30", Recurrence: "daily"}
+	if got, err := d.calendar(loc); err == nil {
+		t.Errorf("accepted missing hour: %v", got)
+	}
+}
+
 func TestDecisions(t *testing.T) {
 	tbilisi, _ := time.LoadLocation("Asia/Tbilisi")
 	ctxID := uuid.New()

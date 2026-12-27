@@ -6,6 +6,19 @@ import (
 	"time"
 )
 
+func TestParseDueSpringGap(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, loc)
+	for _, text := range []string{"28.03.2027 02:30", "28.03 02:30"} {
+		if got, _, err := parseDue(text, now, loc); !errors.Is(err, errBadDate) {
+			t.Errorf("%s: got %v, %v", text, got, err)
+		}
+	}
+}
+
 func TestParseDue(t *testing.T) {
 	tbilisi, err := time.LoadLocation("Asia/Tbilisi")
 	if err != nil {

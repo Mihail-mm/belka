@@ -5,6 +5,38 @@ import (
 	"time"
 )
 
+func TestMidnightGap(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Date(2027, 9, 4, 0, 0, 0, 0, loc)
+	next := nextOccurrence(due, due, due, "daily", 0)
+	if want := time.Date(2027, 9, 5, 1, 0, 0, 0, loc); !next.Equal(want) {
+		t.Fatalf("got %v, want %v", next, want)
+	}
+	if got := nextOccurrence(next, next, due, "daily", 0); !got.Equal(time.Date(2027, 9, 6, 0, 0, 0, 0, loc)) {
+		t.Fatalf("midnight not restored: %v", got)
+	}
+}
+
+func TestRepeatedHour(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Date(2027, 10, 31, 0, 30, 0, 0, time.UTC).In(loc)
+	for rule, want := range map[string]time.Time{
+		"daily":   time.Date(2027, 11, 1, 2, 30, 0, 0, loc),
+		"weekly":  time.Date(2027, 11, 7, 2, 30, 0, 0, loc),
+		"monthly": time.Date(2027, 11, 30, 2, 30, 0, 0, loc),
+	} {
+		if got := nextOccurrence(due, due, due, rule, 31); !got.Equal(want) {
+			t.Errorf("%s: got %v, want %v", rule, got, want)
+		}
+	}
+}
+
 func TestWeeklySpringGap(t *testing.T) {
 	loc, err := time.LoadLocation("America/New_York")
 	if err != nil {
